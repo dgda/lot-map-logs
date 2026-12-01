@@ -6,7 +6,7 @@ It runs on your machine and sends nothing anywhere. Local does not mean blind: l
 
 ## This fork: lot-map-logs
 
-A fork of [alexeyw/lot-map](https://github.com/alexeyw/lot-map) 0.13.1. Everything above and below is upstream's and still holds; this fork adds:
+A fork of [alexeyw/lot-map](https://github.com/alexeyw/lot-map) 0.14.2. Everything above and below is upstream's and still holds; this fork adds:
 
 - **Progress for every call.** Each kind of call learns its usual time (the median of its last five runs): a shell command by its program and subcommand, a tool by its name, a subagent by its type, a model step, a whole answer. A row ends in a slim ribbon: gold while it runs, amber past its usual time, green when done (a deeper green for what it took past its usual), red and cut where it failed, with the exit code, grey where it was stopped.
 - **A footer.** A large figure and a wide ribbon for what runs now, and for a few seconds after a shell command ends, how it went. Past 999 % the figure says how many times the usual a run has taken (`×12.4`, `×1.2k`).
@@ -26,7 +26,7 @@ Suggested options, in `~/.claude/settings.json`:
 "pluginConfigs": { "lot-map-logs@lot-map-logs": { "options": { "logRows": "fill", "rowDetails": true } } }
 ```
 
-The changes are listed in the [changelog](CHANGELOG.md), under `0.13.1-progress.*`.
+The changes are listed in the [changelog](CHANGELOG.md), under `0.13.1-progress.*` and `0.14.2-logs.*`.
 
 ![The map during a work session](docs/demo.gif)
 
@@ -89,7 +89,7 @@ What each version changed is in [CHANGELOG.md](CHANGELOG.md).
 
 On Windows the PowerShell tool is read the same way as Bash, with PowerShell's own names: `Get-Content` and `Select-String` light Files, `Invoke-WebRequest` lights Network. A program run by its full path is read by its name, also from a quoted path with a space, and `CURL.EXE` is `curl`.
 
-The shell stations go by the command's name, not by what it does: a script that opens a connection itself, such as `python -c "…"`, shows as Shell. A command behind `sudo`, `env`, `timeout`, `nohup`, `xargs` and the like is read as the command it runs, and `find … -exec` as the command it is told to run. So is a command inside a loop or a condition (`for … do`, `if … then`, `while`, `!`, `{ … }`), and a line handed to a shell or to `eval` (`bash -c "…"`). The text of a here-document is not read, so a file written through one shows as Files whatever the text says. A line is read up to its first 8,000 characters. `npx` counts as Network only with `-y`, since without it it mostly runs what is installed already.
+The shell stations go by the command's name, not by what it does: a script that opens a connection itself, such as `python -c "…"`, shows as Shell. A command behind `sudo`, `env`, `timeout`, `nohup`, `xargs` and the like is read as the command it runs, and `find … -exec` as the command it is told to run. So is a command inside a loop or a condition (`for … do`, `if … then`, `while`, `!`, `{ … }`), in the body of a function defined on the line, in a PowerShell script block (`ForEach-Object { … }`), and a line handed over as a text to a shell, to `eval`, to `env -S`, to PowerShell or to cmd (`bash -c "…"`, `iex '…'`, `pwsh -Command "…"`, `cmd /c …`); one kept in a variable is not known and stays Shell. The text of a here-document is not read, so a file written through one shows as Files whatever the text says; but with a mark written bare, `<<EOF` and not `<<'EOF'`, the shell runs what the text holds in `$( )` and in backticks, and those commands are read. A line is read up to its first 8,000 characters; a longer one is never shown as Files, since what stands past them is not known. A command that runs a package by its name (`npx`, `bunx`, `npm exec`, `bun x`, `uvx`, `go run` with a version, `deno run` with an address) counts as Network, since it fetches the package when it is not there and the line does not say whether it is; `npx --no-install` stays Shell.
 
 A pulse flies out when something starts and returns when it ends. Refusals and errors turn red.
 
@@ -98,7 +98,7 @@ A pulse flies out when something starts and returns when it ends. Refusals and e
 - **The route.** A thin line joins the last few stations the main loop went through, in order, and its newest leg draws itself. A leg stays for 40 seconds and then fades over 20, so a minute after the work stops only the spokes are left; their thickness keeps where the work went. Model steps are left out, or every leg would pass through Model.
 - **Worn spokes.** A spoke grows thicker and brighter the more its station is used, so at the end of a session the map shows where the work went.
 - **How long.** Two clock hands grow around a station while a call runs: the inner one goes round in a minute, the outer one in ten.
-- **Background work.** A command sent to the background, a monitor, a background subagent or a workflow stays lit on its station after the turn that started it is over, with the clock hands growing, until the task reports that it ended. A task that failed leaves the red dot. The report itself is not shown as a message of yours.
+- **Background work.** A command sent to the background, a monitor, a background subagent or a workflow stays lit on its station after the turn that started it is over, with the clock hands growing, until the task reports that it ended, or Claude stops it. A task that failed leaves the red dot. The report itself is not shown as a message of yours.
 - **Several at once.** Calls that start together fly side by side, and the station carries their number, such as `×3`.
 - **What went wrong.** A red dot with a count stays on a station from an error or a refusal until your next message.
 - **Memory.** It has a colour of its own. A solid pulse is a memory Claude asked for; a hollow one on a dashed line is what a hook brought unasked. Under the station, the plain number counts the first and `↓` the second.
@@ -139,7 +139,7 @@ A terminal shows the rows alone. With `terminalView` set to `picture`, a termina
 
 In iTerm2 the picture needs iTerm2 3.7.8 or later. An earlier one keeps every picture it is sent until its tab is closed: in iTerm2 3.7.7 a moving map took about 2 MB a frame, 17 GB in five minutes (#81). There the picture is off, and a line above the rows says so; update iTerm2, or set `terminalView` to `braille`. The mod knows iTerm2 by `TERM_PROGRAM`, and by `LC_TERMINAL` over ssh or inside tmux, and its version by `TERM_PROGRAM_VERSION` or `LC_TERMINAL_VERSION`; where the version is not given, the picture stays off.
 
-The mod paints the picture itself, from the same drawing as the desktop app's, with letters from the X.Org misc-fixed bitmap fonts, which are in the public domain; [FONTS.md](FONTS.md) says where they come from. It paints up to five frames a second while anything on the map moves. The core breathes in the picture only while something runs, smoothly for ten minutes after the map last changed and then a frame every five seconds; at rest the picture stands still once the trails have faded.
+The mod paints the picture itself, from the same drawing as the desktop app's, with letters from the X.Org misc-fixed bitmap fonts, which are in the public domain; [FONTS.md](FONTS.md) says where they come from. It paints up to five frames a second while anything on the map moves, and sends no more than 450 KB of them in a second, the frames that come with each drawing of the pane counted too: above some 530 to 630 KB a second kitty stops showing the picture until the map stands still, so a frame larger than usual waits longer for the next. The core breathes in the picture only while something runs, smoothly for ten minutes after the map last changed and then a frame every five seconds; at rest the picture stands still once the trails have faded.
 
 With `theme` on `auto` the picture is light or dark by the terminal's `COLORFGBG`, which iTerm2, rxvt and Konsole set; where nothing says, it is dark, and on a light terminal that does not say, set `theme` to `light`. The picture has no background of its own, so the terminal's shows through it; where that is a shade off the pane's grey, it leaves a faint box around the map. `paneBackground` set to `transparent` takes the grey away, so the terminal shows behind the map and the rows alike, also where the terminal is see-through; set to the terminal's colour as `#rrggbb`, it paints the pane in it. `colors` with `background=#rrggbb` gives the picture a background of its own instead.
 
@@ -219,7 +219,7 @@ Each of these with a picture of its values: [How the options look](docs/options.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `memoryServers` | `memory` | MCP servers whose tools light Memory |
-| `memoryCommands` | none | shell commands or scripts that light Memory; a name counts when it is the command itself or begins with it and `-`, `_` or `.`, so `recall` also names `recall-sync.py` |
+| `memoryCommands` | none | shell commands or scripts that light Memory; a name counts when it is the command itself or begins with it and `-`, `_` or `.`, so `recall` also names `recall-sync.py`. A line that also runs another command that reaches the network goes to Network |
 | `memorySubcommands` | none | words after a memory command that the map may show, such as `add` or `search`; without them the command goes by its own name |
 | `memoryPaths` | none | parts of a path that make a file a memory |
 | `memoryLabels` | none | short names for memory tools, each as `tool=name` |
@@ -297,12 +297,12 @@ A label holds a name, never content:
 
 - a file: the last two parts of its path;
 - a web address: the host alone, without a login, password, path or query; an address that can be read two ways shows only its scheme;
-- a shell command or a monitor: the short description Claude wrote for it, or the command's name, never the command line. The description is the model's own words, and the mod shows them as written;
+- a shell command or a monitor: the short description Claude wrote for it. With no description, the command's name if it is a command the mod knows by name (`git`, `make`, `curl` and the like) or one you named in `memoryCommands` or `commandStations`, and the word `shell` for any other: a program of your own, a script. The line is read by hand, and a word of it may be taken for a command by mistake; a word in no list is never shown. Never the command line. The description is the model's own words, and the mod shows them as written;
 - a search: the tool's name for `Grep` and `Glob`, the words `web search` for a web search and `loading tools` for a tool search, in the map's language, never the pattern or the query;
 - a memory call: the tool's name and a record number or short identifier, never the text or the query;
 - a memory command: its name, and the word after it only if you listed that word in `memorySubcommands`;
 - a subagent: the short description it was started with; with `subagentNames` on, its first 40 characters on that subagent's model steps as well;
-- a background task's report: that the task ended and whether it failed, never its summary or its output;
+- a background task's report: that the task ended and whether it failed, never its summary or its output; from the answer to a stop of one, the task's id, never the command it quotes;
 - a hook's refusal: the name of the tool it stopped. Its first line shows only with `hookReasons` on, because a refusal may quote what the hook found.
 
 Control characters are taken out of every label before it is drawn.

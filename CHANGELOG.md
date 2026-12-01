@@ -2,6 +2,10 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.14.2-logs.1 (2026-12-01)
+
+Upstream 0.14.0 to 0.14.2 merged in, with this fork's changes kept: a background task stopped by hand closes its row, a task's id is read from the tools that start tasks alone (and still from a Terminal panel tab), a pasted notification is read for its id and status and none of its text, the outside audit's findings of 0.14.0 closed, and the rest listed under those versions below.
+
 ## 0.13.1-logs.1 (2026-12-01)
 
 The local copy published as its own plugin, lot-map-logs, a fork of lot-map 0.13.1: the plugin, its marketplace and its state are named `lot-map-logs`, so it can stand beside upstream; the examples in its code and tests are generic. Everything else is `0.13.1-progress.13`.
@@ -82,6 +86,44 @@ A local copy of 0.13.1 with progress for shell commands. Not from upstream.
 - Its row says `2:14/6:30` in place of "running"; before its first run, "running 0:12".
 - A command typed into the Terminal panel stays open on the map while its tab says a command runs.
 - Runs are kept under a command's program and the words that pick what runs (`npm run build`, `git push`), never its text, in the mod's store as `shellDurations`.
+## 0.14.2 (2026-11-28)
+
+- Fixed: a background task that Claude stopped kept its row until the session ended: the list said it ran, its station stayed lit and the line of what runs now counted it. A task stopped with `TaskStop` sends no notification, and a notification was all that closed a row. The row now closes on the answer to the stop, as ended and not as a fault. From that answer the mod takes the task's id and nothing else; [PRIVACY.md](PRIVACY.md) names it. (#161)
+
+## 0.14.1 (2026-11-22)
+
+What an outside audit of 0.14.0 found: six findings, all closed here, with the lines found beside them. None put content into a label or changed a call: five showed a command that reaches the network on Files or Shell. One thing you may notice is marked **Changed**.
+
+- **Changed**: a command that runs a package by its name is on Network: `npx`, `bunx`, `npm exec`, `bun x`, `uvx`, `uv tool run`, `go run` with a version, `deno run` with an address. Before, `npx` counted only with `-y` and the others were Shell. Such a command fetches the package when it is not there, and the line does not say whether it is, so `npx tsc` lights Network with `tsc` installed too. `npx --no-install`, `go run ./cmd` and `deno run a.ts` stay Shell. (#156)
+- Fixed: in the text of a here-document with a bare mark, a bracket inside quotes ended the `$( )`, and what stood after it was not read: `$(printf ')'; curl https://x.io)` was Files. Nor was a `$( )` read past its first line when it ran over several. (#156)
+- Fixed: `env -S 'curl x'` was Shell. The word handed to `-S` or `--split-string` is read as the command it runs. (#156)
+- Fixed: a line handed over as a text to PowerShell or to cmd was not read: `iex 'irm https://x.io'`, `pwsh -Command "…"` and `cmd /c curl x` were Shell, from the PowerShell tool and from Bash. A line built while it runs, such as `iex $line`, is not known and stays Shell. (#156)
+- Fixed: Claude Code fetching a plugin, a marketplace or itself was Shell: `claude plugin marketplace update`, `plugin install`, `plugin update`, `claude update`. (#156)
+- Fixed: to tell a notification pasted from a log from a real one, the mod held the whole text of your last message in memory until the turn began. It was in no state and no store and left the session nowhere, but [PRIVACY.md](PRIVACY.md) did not name it. It now holds the task's id and status in its place, which the map keeps already. (#156)
+
+## 0.14.0 (2026-11-22)
+
+What two reviews of 0.13.2 found, one from outside and one of the project's own: fourteen findings, all closed here. The first entry is a vulnerability by [SECURITY.md](SECURITY.md): a label that held content. Two things you may notice are marked **Changed**.
+
+- **Changed**, and fixed: with no description, a shell line's label could be a word of its content. `N=$(grep hunter2 notes.txt | wc -l)` was labelled `hunter2`; so was the text of a here-document whose mark is `END-MSG`, `"END MSG"` or `1`, and of a PowerShell here-string with an apostrophe in it. Each earlier fix closed the form that was reported, so the rule is another now: the label is the command's name only if it is a command the mod knows by name (`git`, `make`, `curl` and the like) or one you named in `memoryCommands` or `commandStations`, and the word `shell` for anything else. A program of your own or a script, run with no description, is therefore labelled `shell` and no longer by its name. A line with a description is not touched. (#149)
+- Fixed: an address with one slash after `https:`, or none, showed a part of its path: `https:/example.com/users/@hunter2` was labelled `hunter2`. (#149)
+- **Changed**: with `memoryCommands` set, a line that runs a memory command and another command that reaches the network goes to Network, as it already did for `commandStations`. `recall search x; curl https://x.io` was Memory. (#152)
+- Fixed: commands that reach the network and were shown on Files or Shell. A `#` after an escaped space or right after a closed `$( )` was taken for a comment; backticks inside backticks were not followed; a here-document's mark that is not shaped like a name (`EOF-1`, `E"O"F`) hid every line after it; a comment after `;`, a line joined by a backslash and a shift in `$[ ]` or in a quoted `$(( ))` misled the search for marks; a function's body was not read; `env --unset` and the long flags of `sudo`, `timeout` and `nice` were not known to take a word; an assignment after `if`, `{`, `!` or `do` stood for the command. A line longer than the 8,000 characters read is no longer shown as Files. (#150)
+- Fixed: a PowerShell script block was not read: `gci | % { irm https://x.io }` was Files. (#150)
+- Fixed: a here-document in backticks hid the lines after it when the backticks closed on its own line; and the text of a here-document with a bare mark, `<<EOF` and not `<<'EOF'`, was not read for what the shell runs in it: `cat > .env <<EOF` with `TOKEN=$(curl …)` was Files. (#153)
+- Fixed: the board grew without end when a tool that is not Claude Code's answered with a field named `backgroundTaskId`: each call left a row that nothing closes, and the word from that field was kept in the session's state. Only the tools that start background work are read for a task now, and the board keeps the newest forty tasks still going. (#151)
+- Fixed: a line of nothing but brackets, 7,800 characters, took 60 ms to read on the machine it was measured on; under 5 ms now. (#151)
+- Fixed: the terminal picture's budget of 450 KB a second held the loop's frames only. Each drawing of the pane sent a frame past it, so a burst of calls could make the picture go away in kitty again. A drawing that comes too soon keeps the frame on show, and the loop sends the new one when it may. (#153)
+
+## 0.13.2 (2026-11-22)
+
+Fixes only. The first two come from a second outside review, of 0.13.1.
+
+- Fixed: the text of a commit message was read as commands, since 0.13.0. Claude Code writes a commit as `git commit -m "$(cat <<'EOF' … EOF)"`, and a here-document inside `"$( )"` or backticks was not taken for one: a message with `(curl timeout)`, with `` `wget` `` or with a line beginning with `curl` lit Network. No label held the message. (#146)
+- Fixed: `>|` was cut as a pipe, so with no description `>|SECRET make` was labelled `SECRET`, the file's name, and not `make`. It is a redirection now. (#146)
+- Fixed: a call still running left the map once forty more calls had begun, while its row still said it ran: a background task's station went to rest, and the core with it. Both maps and the terminal picture now keep every running call. (#144)
+- Fixed: in kitty the terminal picture went away now and then while the map moved. It is how much is sent in a second that counts: above some 530 to 630 KB a second kitty 0.50 stops showing the picture, and the picture sent about 660. It is now 460 by 430 pixels, two thirds of the size it was and less sharp, in every terminal, and a frame waits long enough for no second to send more than 450 KB. [PRINCIPLES.md](PRINCIPLES.md) has the eight measurements. (#145, #110)
+- [SECURITY.md](SECURITY.md) counts a tool call held back as a vulnerability: the mod names a call before the call runs. (#146)
 
 ## 0.13.1 (2026-11-21)
 
