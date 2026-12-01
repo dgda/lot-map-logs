@@ -8,10 +8,18 @@ export type Detail = {
   tool?: string
   input?: string
   output?: string
+  /** The input is JSON, laid out two spaces an indent and drawn in colour. */
+  isInputJson?: boolean
+  /** The output is JSON, laid out and drawn as the input is. */
+  isOutputJson?: boolean
 }
 
 const KEPT = 400
 const MAX = 20_000
+/** Past this many characters a part is kept as it came, not parsed for JSON. */
+const PARSED = 1_000_000
+/** How deep a string holding JSON inside JSON is opened. */
+const DEPTH = 16
 
 const held = new Map<string, Detail>()
 
@@ -30,16 +38,58 @@ export function textOf(value: unknown): string {
   }
 }
 
-/** Keeps what the row `id`'s call carried, adding to what it already has. */
+/** A JSON object or array parsed from `text`, or undefined when it is not one. */
+function parsed(text: string): unknown {
+  const trimmed = text.trim()
+  if (!/^[[{]/.test(trimmed)) return undefined
+  try {
+    return JSON.parse(trimmed) as unknown
+  } catch {
+    return undefined
+  }
+}
+
+/** `value` with each string that holds a JSON object or array opened in place, as a tool's text often carries one. */
+function opened(value: unknown, depth = 0): unknown {
+  if (depth > DEPTH) return value
+  if (typeof value === 'string') {
+    const inner = value.length <= PARSED ? parsed(value) : undefined
+    return inner === undefined ? value : opened(inner, depth + 1)
+  }
+  if (Array.isArray(value)) return value.map(item => opened(item, depth + 1))
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, opened(item, depth + 1)]))
+  }
+  return value
+}
+
+/**
+ * `text` laid out as jq lays out JSON, two spaces an indent, when it is a JSON object or array, or lines of them, one
+ * a line; undefined when it is anything else. A string inside that holds JSON is opened too.
+ */
+export function prettyJson(text: string): string | undefined {
+  if (text.length > PARSED) return undefined
+  const whole = parsed(text)
+  if (whole !== undefined) return JSON.stringify(opened(whole), null, 2)
+  const lines = text.split('\n').filter(line => line.trim() !== '')
+  if (lines.length < 2) return undefined
+  const each = lines.map(parsed)
+  if (each.some(value => value === undefined)) return undefined
+  return each.map(value => JSON.stringify(opened(value), null, 2)).join('\n')
+}
+
+/** Keeps what the row `id`'s call carried, adding to what it already has. JSON is laid out before it is cut. */
 export function keepDetail(id: string | undefined, part: Detail): void {
   if (id === undefined) return
   const before = held.get(id) ?? {}
+  const input = part.input === undefined ? undefined : prettyJson(part.input)
+  const output = part.output === undefined ? undefined : prettyJson(part.output)
   held.delete(id)
   held.set(id, {
     ...before,
     ...(part.tool !== undefined ? { tool: part.tool } : {}),
-    ...(part.input !== undefined ? { input: bounded(part.input) } : {}),
-    ...(part.output !== undefined ? { output: bounded(part.output) } : {}),
+    ...(part.input !== undefined ? { input: bounded(input ?? part.input), isInputJson: input !== undefined } : {}),
+    ...(part.output !== undefined ? { output: bounded(output ?? part.output), isOutputJson: output !== undefined } : {}),
   })
   for (const key of held.keys()) {
     if (held.size <= KEPT) break

@@ -2,7 +2,8 @@ import { expect, test } from 'claude-code/testing'
 
 import type { On } from 'claude-code'
 
-import { scrolledTo } from './pane'
+import { prettyJson } from './details'
+import { jsonSpans, scrolledTo } from './pane'
 import { barOf, clockOf, exitCodeOf, outcomeOf, progressText, shellKey, stampOf, toolKey } from './progress'
 import { figureOf, footSilk } from './silk'
 import { stringsFor } from './text'
@@ -383,4 +384,62 @@ test('a short floating card shows all of it, with no ellipsis', { options: { row
   expect(await ui.find({ type: 'Text', text: /^one line$/ })).toBeDefined()
   expect(await ui.find({ type: 'Button', text: /View more/ })).toBeUndefined()
   await ui.unmount()
+})
+
+test('JSON a call carried is laid out as jq lays it out, with JSON inside its strings opened; anything else is left as it is', () => {
+  expect(prettyJson('{"a":1,"b":[true,null]}')).toBe('{\n  "a": 1,\n  "b": [\n    true,\n    null\n  ]\n}')
+  expect(prettyJson('[{"type":"text","text":"{\\"ok\\":true}"}]')).toBe('[\n  {\n    "type": "text",\n    "text": {\n      "ok": true\n    }\n  }\n]')
+  expect(prettyJson('{"a":1}\n{"a":2}\n')).toBe('{\n  "a": 1\n}\n{\n  "a": 2\n}')
+  expect(prettyJson('tick 1/2\ntick 2/2')).toBeUndefined()
+  expect(prettyJson('[Image #1]')).toBeUndefined()
+  expect(prettyJson('42')).toBeUndefined()
+  expect(prettyJson('{"cut": "half')).toBeUndefined()
+})
+
+test('a line of JSON reads as runs: keys, strings, numbers, literals, null and the marks between', () => {
+  const tones = (line: string) => jsonSpans(line).map(s => [s.text, s.tone ?? '-'])
+  expect(tones('  "name": "lot-map",')).toEqual([['  ', '-'], ['"name"', 'key'], [':', 'mark'], [' ', '-'], ['"lot-map"', 'string'], [',', 'mark']])
+  expect(tones('  "n": -1.5e3, "ok": false, "x": null')).toEqual([
+    ['  ', '-'], ['"n"', 'key'], [':', 'mark'], [' ', '-'], ['-1.5e3', 'number'], [',', 'mark'], [' ', '-'],
+    ['"ok"', 'key'], [':', 'mark'], [' ', '-'], ['false', 'literal'], [',', 'mark'], [' ', '-'],
+    ['"x"', 'key'], [':', 'mark'], [' ', '-'], ['null', 'null'],
+  ])
+  expect(tones('  "say": "a \\"quoted\\" word"')[3]).toEqual([' ', '-'])
+  expect(tones('  "say": "a \\"quoted\\" word"')[4]).toEqual(['"a \\"quoted\\" word"', 'string'])
+  // A string broken off where the part was cut is left plain, not taken for the start of another.
+  expect(tones('  "cut": "half a str').map(([, tone]) => tone)).toEqual(['-', 'key', 'mark', '-'])
+  expect(jsonSpans('')).toEqual([{ text: ' ' }])
+})
+
+test('with rowDetails a call\'s JSON input and output are laid out and drawn in colour; plain output stays plain', { options: { rowDetails: true, logRows: 'fill' } }, async ($, on) => {
+  engine(on)
+  on('tool.call', (_, e) => ({ result: {}, text: (e as { tool: string }).tool === 'WebFetch' ? '{"status":200,"items":[{"id":7,"done":true}]}' : 'plain words' }) as never)
+  await $.tool.call({ tool: 'WebFetch', url: 'https://example.com/api', prompt: 'Read it' } as never)
+  await $.tool.call({ tool: 'Bash', command: 'echo plain', description: 'Say plain words' } as never)
+  const LOG = { ...PANE, requestId: 'lot-map-log', surface: 'desktop' } as const
+  let log = await $.ui.mount(LOG)
+  const fetched = (await log.findAll({ type: 'Button' })).find(b => b.key?.startsWith('detail-') && /example\.com|WebFetch|Fetch/.test(b.text))
+  expect(fetched).toBeDefined()
+  await log.press({ key: fetched?.key ?? '' })
+  await log.unmount()
+  log = await $.ui.mount(LOG)
+  // Input, laid out a key a line, the key blue and the value green.
+  expect(await log.find({ type: 'Text', text: /^ {2}"url": "https:\/\/example\.com\/api",$/ })).toBeDefined()
+  const key = (await log.findAll({ type: 'Text', text: /^"url"$/ }))[0]
+  expect(key?.props).toMatchObject({ color: 'suggestion' })
+  expect((await log.findAll({ type: 'Text', text: /^"https:\/\/example\.com\/api"$/ }))[0]?.props).toMatchObject({ color: 'success' })
+  // Output, from one compact line to its nesting.
+  expect(await log.find({ type: 'Text', text: /^ {2}"status": 200,$/ })).toBeDefined()
+  expect(await log.find({ type: 'Text', text: /^ {6}"done": true$/ })).toBeDefined()
+  expect((await log.findAll({ type: 'Text', text: /^200$/ }))[0]?.props).toMatchObject({ color: 'claude' })
+  expect((await log.findAll({ type: 'Text', text: /^true$/ }))[0]?.props).toMatchObject({ color: 'merged' })
+  await log.press({ key: 'detail-close' })
+  await log.unmount()
+  log = await $.ui.mount(LOG)
+  const plain = (await log.findAll({ type: 'Button' })).find(b => b.key?.startsWith('detail-') && b.text.includes('Say plain words'))
+  await log.press({ key: plain?.key ?? '' })
+  await log.unmount()
+  log = await $.ui.mount(LOG)
+  expect((await log.findAll({ type: 'Text', text: /^plain words$/ }))[0]?.props.color).toBeUndefined()
+  await log.unmount()
 })

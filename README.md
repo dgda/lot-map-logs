@@ -36,7 +36,7 @@ That is what the second pane is for. **Work log** holds every row and nothing el
 
 ### Row details
 
-With `rowDetails` on, pressing a row opens a card: the row, when it started and ended on your machine's clock, how long it took against its usual time, its exit code, and what the call carried: a tool's input and output, your prompt and the response it got, a model step's words. Prompts and responses render as markdown.
+With `rowDetails` on, pressing a row opens a card: the row, when it started and ended on your machine's clock, how long it took against its usual time, its exit code, and what the call carried: a tool's input and output, your prompt and the response it got, a model step's words. Prompts and responses render as markdown. JSON in a call's input or output is laid out and coloured as `jq` does, with JSON inside its strings opened too.
 
 - In the map pane the card floats over the map and shows what fits; where there is more, `…` and `View more ↗` open the whole card in the Work log.
 - In the Work log the card takes the list's place, drawn whole, and the pane scrolls it.

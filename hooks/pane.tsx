@@ -442,6 +442,45 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
   )
 }
 
+/** What a run of a JSON line is, for its colour. */
+type JsonTone = 'key' | 'string' | 'number' | 'literal' | 'null' | 'mark'
+
+/** Each run's colour, as jq draws them: keys blue and bold, strings green, null and the marks between them quiet. */
+const JSON_TONES: Record<JsonTone, { color?: string; dimColor?: boolean; weight?: 'semibold' }> = {
+  key: { color: 'suggestion', weight: 'semibold' },
+  string: { color: 'success' },
+  number: { color: 'claude' },
+  literal: { color: 'merged' },
+  null: { dimColor: true },
+  mark: { dimColor: true },
+}
+
+const JSON_TOKEN = /("(?:[^"\\]|\\.)*")(\s*:)?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|\b(true|false)\b|\b(null)\b|([{}[\],:])/g
+
+/**
+ * One line of laid-out JSON as runs to colour. It reads the line alone, so a line cut where the part was bounded, or
+ * a string broken off, still draws: what it cannot read is left plain.
+ */
+export function jsonSpans(line: string): { text: string; tone?: JsonTone }[] {
+  if (line === '') return [{ text: ' ' }]
+  const spans: { text: string; tone?: JsonTone }[] = []
+  let at = 0
+  for (const match of line.matchAll(JSON_TOKEN)) {
+    const index = match.index ?? 0
+    if (index > at) spans.push({ text: line.slice(at, index) })
+    const [whole, string, colon, number, literal, empty] = match
+    if (string !== undefined && colon !== undefined) spans.push({ text: string, tone: 'key' }, { text: colon, tone: 'mark' })
+    else if (string !== undefined) spans.push({ text: string, tone: 'string' })
+    else if (number !== undefined) spans.push({ text: number, tone: 'number' })
+    else if (literal !== undefined) spans.push({ text: literal, tone: 'literal' })
+    else if (empty !== undefined) spans.push({ text: empty, tone: 'null' })
+    else spans.push({ text: whole, tone: 'mark' })
+    at = index + whole.length
+  }
+  if (at < line.length) spans.push({ text: line.slice(at) })
+  return spans
+}
+
 /** The card over the list: the pressed row, when it ran, and what its call carried, line by line from its offset. */
 function drawDetail($: EngineInterface, e: PaneInput, entry: Entry, setup: Setup, isWhole = false, room?: { rows: number; columns: number }): RenderElement {
   const { t } = setup
@@ -458,17 +497,18 @@ function drawDetail($: EngineInterface, e: PaneInput, entry: Entry, setup: Setup
   // are drawn as they are, in monospace. A line is what the wheel scrolls by: a markdown part cut at a line inside a
   // fence opens the fence again, so the rest still draws as code.
   const isWords = isMessage || entry.station === 'model'
-  type Line = { text: string; kind: 'head' | 'mono' | 'md' }
+  type Line = { text: string; kind: 'head' | 'mono' | 'md' | 'json' }
   const lines: Line[] = []
-  const part = (name: string, text: string | undefined, kind: 'mono' | 'md'): void => {
+  const part = (name: string, text: string | undefined, kind: 'mono' | 'md' | 'json'): void => {
     if (text === undefined || text === '') return
     lines.push({ text: name, kind: 'head' })
     for (const line of text.split('\n')) lines.push({ text: line, kind })
   }
   if (detail === undefined) lines.push({ text: t.progress.noDetail, kind: 'head' })
   else {
-    part(isMessage ? t.progress.prompt : t.progress.input, detail.input, isMessage ? 'md' : 'mono')
-    part(isMessage ? t.progress.response : t.progress.output, detail.output, isWords ? 'md' : 'mono')
+    // A call's JSON, laid out when it was kept, is drawn in colour, a line at a time.
+    part(isMessage ? t.progress.prompt : t.progress.input, detail.input, isMessage ? 'md' : detail.isInputJson === true ? 'json' : 'mono')
+    part(isMessage ? t.progress.response : t.progress.output, detail.output, isWords ? 'md' : detail.isOutputJson === true ? 'json' : 'mono')
   }
   // In the log pane the card is drawn whole and the pane scrolls it. Floating over the map it shows what fits its
   // room, from the top: the lines up to the last that fits, counted as they wrap, then `…` and a button that opens the
@@ -526,6 +566,16 @@ function drawDetail($: EngineInterface, e: PaneInput, entry: Entry, setup: Setup
             <Box flexShrink={0} flexDirection="column">
               <Markdown text={l.text === '' ? ' ' : l.text} />
             </Box>
+          ) : l.kind === 'json' ? (
+            <Text mono size="caption" wrap="wrap">
+              {jsonSpans(l.text).map(span =>
+                span.tone === undefined ? (
+                  span.text
+                ) : (
+                  <Text {...JSON_TONES[span.tone]}>{span.text}</Text>
+                ),
+              )}
+            </Text>
           ) : (
             <Text mono size="caption" wrap="wrap">
               {l.text === '' ? ' ' : l.text}
