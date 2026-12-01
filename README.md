@@ -1,76 +1,112 @@
-# Lot Map for Claude Code
+# Lot Map Logs for Claude Code
 
-`lot-map` is a mod for Claude Code: a live map of the work, in a pane beside the chat. Every tool call, model step, hook and skill sends a pulse from the centre to its station, so you see memory, files, shell, web and agents at work instead of reading a list of commands.
+`lot-map-logs` is a fork of [lot-map](https://github.com/alexeyw/lot-map) by Aleksei Volodin: a live map of Claude Code's work, in a pane beside the chat. Every tool call, model step, hook and skill sends a pulse from the centre to its station, so you see memory, files, shell, web and agents at work instead of reading a list of commands. This fork adds progress for every call, a log of the whole session that scrolls, and a card for each row with what its call carried.
 
-It runs on your machine and sends nothing anywhere. Local does not mean blind: like any mod that follows tool calls it is handed each call whole, and it takes names from that and nothing else. [What it reads and keeps](PRIVACY.md), and [the checks that hold it to that](PRINCIPLES.md).
+It runs on your machine and sends nothing anywhere. Local does not mean blind: like any mod that follows tool calls it is handed each call whole. Out of the box it takes names from that and nothing else; with `rowDetails` on it also holds what each call carried, in memory, for the session. [What it reads and keeps](PRIVACY.md), and [the checks that hold it to that](PRINCIPLES.md).
 
-## This fork: lot-map-logs
+It follows upstream: this is lot-map 0.14.2 with the fork's changes on top. Everything about the map itself below is upstream's and still holds.
 
-A fork of [alexeyw/lot-map](https://github.com/alexeyw/lot-map) 0.14.2. Everything above and below is upstream's and still holds; this fork adds:
+## What this fork adds
 
-- **Progress for every call.** Each kind of call learns its usual time (the median of its last five runs): a shell command by its program and subcommand, a tool by its name, a subagent by its type, a model step, a whole answer. A row ends in a slim ribbon: gold while it runs, amber past its usual time, green when done (a deeper green for what it took past its usual), red and cut where it failed, with the exit code, grey where it was stopped.
-- **A footer.** A large figure and a wide ribbon for what runs now, and for a few seconds after a shell command ends, how it went. Past 999 % the figure says how many times the usual a run has taken (`×12.4`, `×1.2k`).
-- **The whole session's rows.** With `logRows: "fill"` the map pane lists every row and pages it with `▲ newer` / `▼ older`. A second pane, **Work log** (`/lot-map-log`, or its button), holds every row alone and scrolls with the wheel.
-- **Row details.** With `rowDetails: true` a pressed row opens a card with what the call carried, its times and its usual time: floating over the map (with `View more ↗` into the Work log for what does not fit), or in the Work log, whole. Prompts and responses render as markdown. This holds content in memory for the session; see [PRIVACY.md](PRIVACY.md).
+### Progress for every call
 
-Install it in place of upstream (turn upstream off first, as the two draw the same pane):
+Each kind of call learns its usual time, the median of its last five runs that finished: a shell command by its program and the words that pick what runs (`npm run build`, `git push`), a tool by its name, a subagent by its type, a model step by its model, a whole answer from your message to it. Failed and stopped runs are not counted.
 
-```sh
-claude plugin marketplace add dgda/lot-map-logs
-claude plugin install lot-map-logs@lot-map-logs
-```
+A row with a usual time ends in a slim ribbon, and the station lights a ring that fills the same way:
 
-Suggested options, in `~/.claude/settings.json`:
+| Ribbon | Means |
+| --- | --- |
+| gold, filling | running, against its usual time |
+| gold, gliding | running, and never run before: no usual time yet |
+| amber past a tick | still running, past its usual time |
+| green | done, on time |
+| green, then a deeper green past a tick | done, but it took longer than usual; the row says by how much (`+2.1 s`) |
+| red, cut off | failed where it stopped; a shell command's row adds its exit code (` ✕ 2`) |
+| grey | stopped by an interrupted turn |
+
+### A footer
+
+At the foot of the map pane, for what runs now: the call's name, a large figure and a wide ribbon. Past 999 % the figure says how many times its usual time a run has taken (`×12.4`, `×123`, `×1.2k`). When a shell command ends, the footer says how it went for five seconds (`done in 6:12`, `done in 7:12 · 0:42 longer than usual`); a failure (`failed at 2:44 · exit 1`) stays until the next shell command starts.
+
+### The whole session, in a log that scrolls
+
+With `logRows` on `fill`, the map pane lists every row of the session, one per call, and pages it with `▲ newer`, `▼ older` and `↑ N newer`. The map pane itself never scrolls: Claude Code scrolls a whole pane or nothing, so a list that scrolls under a map that stays cannot be had in one pane.
+
+That is what the second pane is for. **Work log** holds every row and nothing else, so its own scroll bar and the wheel scroll the log. Open it with `/lot-map-log` or the `Work log ↗` button above the map pane's list.
+
+### Row details
+
+With `rowDetails` on, pressing a row opens a card: the row, when it started and ended on your machine's clock, how long it took against its usual time, its exit code, and what the call carried: a tool's input and output, your prompt and the response it got, a model step's words. Prompts and responses render as markdown.
+
+- In the map pane the card floats over the map and shows what fits; where there is more, `…` and `View more ↗` open the whole card in the Work log.
+- In the Work log the card takes the list's place, drawn whole, and the pane scrolls it.
+
+This is content, which upstream lot-map never holds. It stays in the mod's memory for the session alone: never written to disk, the newest 400 calls, each part cut at 20,000 characters. See [PRIVACY.md](PRIVACY.md).
+
+### Recommended options
 
 ```json
-"pluginConfigs": { "lot-map-logs@lot-map-logs": { "options": { "logRows": "fill", "rowDetails": true } } }
+"pluginConfigs": {
+  "lot-map-logs@lot-map-logs": { "options": { "logRows": "fill", "rowDetails": true } }
+}
 ```
 
-The changes are listed in the [changelog](CHANGELOG.md), under `0.13.1-progress.*` and `0.14.2-logs.*`.
+In `~/.claude/settings.json`, or with `claude plugin configure lot-map-logs@lot-map-logs`. What changed in each version is in the [changelog](CHANGELOG.md), under `0.13.1-progress.*` and `0.14.2-logs.*`.
 
 ![The map during a work session](docs/demo.gif)
 
-*A made-up session replayed through the mod's own drawing code. [Video (MP4)](docs/demo.mp4). Or [play it in your browser](https://alexeyw.github.io/lot-map/), where the page runs the same code and shows what each call hands the mod and what the mod keeps.*
+*Upstream's demo, without this fork's additions: a made-up session replayed through the mod's own drawing code. [Video (MP4)](docs/demo.mp4). Or [play it in your browser](https://alexeyw.github.io/lot-map/), where the page runs the same code and shows what each call hands the mod and what the mod keeps.*
 
 ## Install
 
 At the prompt of a terminal session:
 
 ```
-/plugin install lot-map --marketplace alexeyw/lot-map
+/plugin install lot-map-logs --marketplace dgda/lot-map-logs
 ```
 
 Answer `y` to add the marketplace, then choose a scope. From a shell:
 
 ```bash
-claude plugin install lot-map --marketplace alexeyw/lot-map
+claude plugin marketplace add dgda/lot-map-logs
+claude plugin install lot-map-logs@lot-map-logs
 ```
 
-If it answers that the plugin is not found in any marketplace, add the marketplace first:
+In the desktop app: click **+** next to the prompt box, then **Plugins**, **Add marketplace** with `dgda/lot-map-logs`, then **Add plugin**.
+
+If upstream `lot-map` is installed, turn it off first: the two draw the same pane and answer the same `/lot-map` command.
 
 ```bash
-claude plugin marketplace add alexeyw/lot-map
-claude plugin install lot-map@lot-map
+claude plugin disable lot-map@lot-map
 ```
-
-In the desktop app: click **+** next to the prompt box, then **Plugins**, **Add marketplace** with `alexeyw/lot-map`, then **Add plugin**.
 
 The pane opens by itself when a session starts; with `openAtStart` off it waits for `/lot-map`. In a terminal it needs at least 144 columns, otherwise type `/lot-map`, and it draws text only unless you ask for the map, as a picture or in braille dots: see [In a terminal](#in-a-terminal). Built and tested on Claude Code 2.1.321 on macOS; users report it working on Windows and Linux as well.
 
-On a Team or Enterprise login the transcript may get notices like `lot-map: its classic.PreToolUse hook was skipped`. Turn `guardedHooks` off and they stop; [Options](#what-it-shows) says what the map loses for it.
+On a Team or Enterprise login the transcript may get notices like `lot-map-logs: its classic.PreToolUse hook was skipped`. Turn `guardedHooks` off and they stop; [Options](#what-it-shows) says what the map loses for it.
 
 ## Updating
 
 From a shell:
 
 ```bash
-claude plugin marketplace update lot-map
-claude plugin update lot-map@lot-map
+claude plugin marketplace update lot-map-logs
+claude plugin update lot-map-logs@lot-map-logs
 ```
 
 Then start a new session. The first command is needed: without it the second one reports the installed version as the latest.
 
 What each version changed is in [CHANGELOG.md](CHANGELOG.md).
+
+### Following upstream
+
+The fork's branch is `logs`; upstream's releases are merged into it. To bring in a newer one in a clone of this repository:
+
+```bash
+git remote add upstream https://github.com/alexeyw/lot-map.git
+git fetch upstream
+git merge upstream/main
+claude plugin test .
+```
 
 ## What lights up
 
@@ -202,7 +238,7 @@ Each of these with a picture of its values: [How the options look](docs/options.
 | `motion` | `full` | `full`, or `reduced`: nothing flies, spreads or spins. A call still lights its station and flashes its spoke, the route still gets its leg, and those only fade; the clock hands around a running station stay, as slow as a clock's |
 | `textSize` | `footnote` | the size of the rows under the map: `caption`, `footnote` or `body`. A terminal has one size and ignores it |
 | `openAtStart` | `true` | whether the pane opens by itself when a session starts. With `false` it stays closed until you type `/lot-map`; the map is kept from the session's first call all the same, so it is whole when you open it |
-| `logRows` | `16` | how many rows the list under the map shows: `16`, or `fill`, as many as the pane has room for below the map, never fewer than 16. The oldest rows that do not fit are cut off at the bottom, above the calls still running. Only in the desktop app's docked pane; a terminal, the editor and the mobile app keep 16 |
+| `logRows` | `16` | how many rows the list under the map shows: `16`, or `fill`, every row of the session, one per call, paged with `▲ newer` and `▼ older` (the map pane never scrolls; the Work log pane does). Only in the desktop app's docked pane; a terminal, the editor and the mobile app keep 16 |
 
 ### What it shows
 
@@ -212,6 +248,7 @@ Each of these with a picture of its values: [How the options look](docs/options.
 | `guardedHooks` | `true` | turn off on a Team or Enterprise login where the transcript gets notices like `lot-map: its classic.PreToolUse hook was skipped`. An organisation's guard keeps mods away from five events there, and with this off the mod adds no hook on them. The map then loses the Hooks station, the records a hook adds, the row of a typed slash command and the mark of a compaction; a call a hook refused still gets its `✕`, as a failed call and not as a blocked one |
 | `subagentNames` | `false` | a subagent's model step says which subagent it is, by the few words it was started with, up to 40 characters; off, it says only that it is a subagent |
 | `contextCost` | `false` | each row says about how many tokens the context grew by with its call's answer, and the map adds each station's sum to its count. An estimate, shown one step late; see [What each call adds to the context](#what-each-call-adds-to-the-context) |
+| `rowDetails` | `false` | pressing a row opens a card with what its call carried: a tool's input and output, your prompt and its response, a model step's words. Held in memory for the session alone, the newest 400 calls; see [Row details](#row-details). Off, the mod keeps names alone, as upstream does |
 | `contextWindow` | `model` | what the ring and its percentage measure the context against: `model`, the model's whole window, as the status line does; or `compaction`, the auto-compact window, such as one set with `autoCompactWindow`, where it is smaller than the model's. Without one, or with auto-compaction off, `compaction` shows the same as `model`. The window is read at a session's first model step, after a compaction and on a change of model; with `guardedHooks` off, not after a compaction |
 
 ### Memory and servers
@@ -237,19 +274,19 @@ Each of these with a picture of its values: [How the options look](docs/options.
 For example, Russian labels and your own memory server:
 
 ```bash
-echo '{"language":"ru","memoryServers":"my-memory"}' | claude plugin configure lot-map@lot-map --values-stdin
+echo '{"language":"ru","memoryServers":"my-memory"}' | claude plugin configure lot-map-logs@lot-map-logs --values-stdin
 ```
 
 The map itself in a terminal that shows no pictures:
 
 ```bash
-echo '{"terminalView":"braille"}' | claude plugin configure lot-map@lot-map --values-stdin
+echo '{"terminalView":"braille"}' | claude plugin configure lot-map-logs@lot-map-logs --values-stdin
 ```
 
 No notices about skipped hooks on a Team or Enterprise login:
 
 ```bash
-echo '{"guardedHooks":"false"}' | claude plugin configure lot-map@lot-map --values-stdin
+echo '{"guardedHooks":"false"}' | claude plugin configure lot-map-logs@lot-map-logs --values-stdin
 ```
 
 Every value is written as a string, `"false"` and `"2.4"` too, and lists are written with commas.
@@ -263,7 +300,7 @@ Every value is written as a string, `"false"` and `"2.4"` too, and lists are wri
 `colors` replaces the map's colours one by one. Set one, a few, or all thirteen; what you leave out stays as it is.
 
 ```bash
-echo '{"theme":"dark","colors":"accent=#7fb4ff,active=#b8d6ff,text=#e6edf7"}' | claude plugin configure lot-map@lot-map --values-stdin
+echo '{"theme":"dark","colors":"accent=#7fb4ff,active=#b8d6ff,text=#e6edf7"}' | claude plugin configure lot-map-logs@lot-map-logs --values-stdin
 ```
 
 | Name | What it colours |
@@ -285,13 +322,13 @@ echo '{"theme":"dark","colors":"accent=#7fb4ff,active=#b8d6ff,text=#e6edf7"}' | 
 
 ## What it shows and what it keeps
 
-The mod makes no network requests, reads no files, runs no processes, calls no model and adds nothing to the conversation. Its rows live only for the session. The same on one page: [Privacy](PRIVACY.md).
+The mod makes no network requests, reads no files, runs no processes, calls no model and adds nothing to the conversation. Its rows live only for the session, and so does what `rowDetails` holds. The same on one page: [Privacy](PRIVACY.md).
 
-Like any mod that follows tool calls, it is handed every call's whole input, including command lines and the text written to files. It takes names from that and nothing else; the code that does so is `classify` in `hooks/classify.ts`. A marketplace added from this repository follows its `main` branch, so an update brings whatever is there: read the diff before updating if that matters to you.
+Like any mod that follows tool calls, it is handed every call's whole input, including command lines and the text written to files. It takes names from that and nothing else; the code that does so is `classify` in `hooks/classify.ts`. With `rowDetails` on it also holds, in its own memory for the session, what each call carried; that is the one exception, and it is off by default. A marketplace added from this repository follows its `logs` branch, so an update brings whatever is there: read the diff before updating if that matters to you.
 
-By default it asks Claude Code for one thing: how full the context window is, after each model step. With `contextCost` on it also keeps, from the same answer, how many tokens that is, and puts a number on each row and station; it reads nothing more for it. With `contextWindow` set to `compaction` it also asks how the context divides up, at a session's first model step and again after a compaction or a change of model, and takes from the answer only the size of the auto-compact window. Between sessions it keeps one thing, the name of the model last used in each folder, so that it can show a change. Each is stored under the folder's full path, in Claude Code's own store for the plugin.
+By default it asks Claude Code for one thing: how full the context window is, after each model step. With `contextCost` on it also keeps, from the same answer, how many tokens that is, and puts a number on each row and station; it reads nothing more for it. With `contextWindow` set to `compaction` it also asks how the context divides up, at a session's first model step and again after a compaction or a change of model, and takes from the answer only the size of the auto-compact window. Between sessions it keeps two things, in Claude Code's own store for the plugin: the name of the model last used in each folder, stored under the folder's full path, so that it can show a change; and how long calls took, the last five times per key, for their progress. A key is a command's program and subcommand, a tool's name, a subagent's type, a model; never a command line, a path or an address.
 
-What its hooks do. The mod listens to the session's start, prompts, turns, model steps, tool calls, skills, compaction, with `subagentNames` on a subagent's start, and to three events of settings hooks: `PreToolUse`, where it sees whether a hook refused the call, asked for permission or took a moment, and `UserPromptSubmit` and `SessionStart`, where it sees the context a hook added. Each of its hooks passes the event on as it came and returns what came back as it was: it changes no input, no result, no context and no permission decision, and makes none of its own. Its one command, `/lot-map`, opens the pane.
+What its hooks do. The mod listens to the session's start, prompts, turns, model steps, tool calls, skills, compaction, with `subagentNames` on a subagent's start, and to three events of settings hooks: `PreToolUse`, where it sees whether a hook refused the call, asked for permission or took a moment, and `UserPromptSubmit` and `SessionStart`, where it sees the context a hook added. Each of its hooks passes the event on as it came and returns what came back as it was: it changes no input, no result, no context and no permission decision, and makes none of its own. Its two commands open its panes: `/lot-map` the map, `/lot-map-log` the Work log.
 
 A label holds a name, never content:
 
@@ -326,4 +363,4 @@ Before you send a change, read [CONTRIBUTING.md](CONTRIBUTING.md). What the mod 
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). lot-map is by Aleksei Volodin; this fork keeps its licence and its copyright notice.
