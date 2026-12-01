@@ -10,7 +10,7 @@ import { freesFrames, isITerm2, schemeFrom } from './terminal'
 import { stringsFor } from './text'
 
 const PANE = {
-  plugin: 'lot-map',
+  plugin: 'lot-map-logs',
   component: 'Pane',
   requestId: 'lot-map',
   props: { title: 'Map', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },

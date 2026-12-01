@@ -2,6 +2,87 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.13.1-logs.1 (2026-12-01)
+
+The local copy published as its own plugin, lot-map-logs, a fork of lot-map 0.13.1: the plugin, its marketplace and its state are named `lot-map-logs`, so it can stand beside upstream; the examples in its code and tests are generic. Everything else is `0.13.1-progress.13`.
+
+## 0.13.1-progress.13 (local, 2026-12-01)
+
+- The card floating over the map shows what fits it, from the top; where there is more, its last line is a quiet `…` and `View more ↗`, which opens the whole card in the log pane, where the pane scrolls it. Its `▲` and `▼` are gone.
+
+## 0.13.1-progress.12 (local, 2026-12-01)
+
+- Fixed: in the floating card a prompt and a response showed nothing. A markdown block in the card's clipped column was squeezed to no height; it is drawn in a box that does not shrink.
+- The details of the newest 400 calls are kept, up from 150, so a long session's first prompts keep theirs.
+
+## 0.13.1-progress.11 (local, 2026-12-01)
+
+- A row pressed in the map's pane opens its card floating over the map and the list, a row in from each edge, with `▲` and `▼` paging its lines ten at a time and `✕ Close`; a row pressed in the log pane still opens its card there, in the list's place, drawn whole.
+
+## 0.13.1-progress.10 (local, 2026-12-01)
+
+- A second pane, Work log (its button above the list, or `/lot-map-log`), holds every row of the session alone, so its own scrolling, the wheel's and its scroll bar, is the list's. A row pressed in either pane opens its card there, drawn whole, the pane scrolling it.
+- The map's pane is exactly as tall as it shows again and never scrolls: its list pages with `▲ newer`, `▼ older` and `↑ N newer`. The desktop app sends the wheel to a whole pane or to nothing, never to a part of one, so a list that scrolls alone under a map that stays cannot be had in one pane.
+- The scroll readings kept in the store for a while are gone.
+
+## 0.13.1-progress.9 (local, 2026-12-01)
+
+- Above the docked list, `▲ newer` and `▼ older` page it ten rows at a time, and `↑ N newer` goes back to the newest: for a pointer with no wheel, and where the wheel cannot reach the list alone.
+
+## 0.13.1-progress.8 (local, 2026-12-01)
+
+- A card's prompt and response, and a model step's words, are drawn as markdown, as a reply is; a tool's input and output stay monospace.
+- The row to spare is back: with a tree exactly as tall as the pane, the desktop app sends no `ui.scroll` at all, and nothing scrolls.
+
+## 0.13.1-progress.7 (local, 2026-12-01)
+
+- The docked pane's tree is exactly as tall as the pane again, so the pane itself never scrolls: only the list moves under the wheel.
+
+## 0.13.1-progress.6 (local, 2026-12-01)
+
+- The wheel moves the list alone: each scroll puts the pane back at its top, so the map and the foot never shift by the row the pane keeps to spare.
+- A pressed row opens a card over the list, in the same pane, instead of a second pane: the row, when it ran, and what its call carried, its lines scrolled by the wheel while it is open, closed by `✕ Close`.
+- A message's card holds its prompt and the response it got.
+
+## 0.13.1-progress.5 (local, 2026-12-01)
+
+- Fixed: the docked list did not scroll. Its tree was exactly as tall as the pane, so the wheel had nothing to move and the engine sent no `ui.scroll`; the tree is now one empty row taller, the hook keeps the window still and moves the list. The list scrolls until its oldest rows stand near its top.
+
+## 0.13.1-progress.4 (local, 2026-12-01)
+
+- The hover card with a row's date and time is gone: a row lights under the pointer, and its times are in the pane a press opens.
+- Past 999 % the foot's figure says how many times the usual a run has taken, four characters at most (`×12.4`, `×123`, `×1.2k`), drawn smaller past three; the name is cut to the room the words at its right leave it, so nothing overlaps however long a run goes.
+- For a while: a reading of the docked pane and of each scroll is kept in the store (`debugPane`, `debugScroll`), to find why the list does not scroll.
+
+## 0.13.1-progress.3 (local, 2026-12-01)
+
+- The foot is in the rows' monospace, the call's name bold, never italic: `opus 5.5 · step 1`.
+- A run still going past its usual time is amber, not red; once done, what it took past its usual is the done green a shade deeper, on the ribbon, at the foot and in the row's `+2.1 s`. Red is for what failed alone.
+- On the desktop a row lights under the pointer, and its date and time float over its right end in a small card instead of a line pushed into the list.
+- Off the terminal every row's time takes one width, and a row with no ribbon keeps its place, so the columns line up.
+- With `rowDetails` on (off by default), pressing a row opens a pane of its own, scrolling, closed by Escape or its button, with what the call carried: a tool's input and its answer, the person's message, a model step's words and the tools it called, the answer. Held in the module's memory for the session alone, the newest 150 calls, each part cut at 20,000 characters; never in the session's state or the store.
+- With `logRows` on `fill`, any docked pane lists every row and scrolls them itself, a short one too: before, a pane lot-map guessed too short for more than 16 rows kept 16 and did not scroll.
+
+## 0.13.1-progress.2 (local, 2026-12-01)
+
+Silk: progress for every call, a foot that says how a command ended, and a docked list that keeps every row and scrolls. Not from upstream.
+
+- Every call with a key has progress, not only a shell command: a tool by its name (`tool:Read`, `tool:mcp__github__get_issue`), a subagent by its type (`agent:code-reviewer`), a model step by its model, a compaction, and a whole answer from the person's message to it (`turn`). Only a call that ran to its end keeps its time; a failed or interrupted one keeps nothing. Still never a command's text, a path or a URL.
+- Off the terminal, a row with a key ends in a slim ribbon: gold while it runs (once it has run a second), gliding on a first run; green once done; green then red past a tick at its usual time when it took longer, with `+2.1 s` in red after its time; red and cut where it failed, with ` ✕ 2` for a shell command's exit code; grey where an interrupted turn stopped it.
+- On the desktop, hovering a row shows a line under it with its date and time on the machine's clock and zone: `Tue, Dec 1, 2026 · 11:42:07 AM – 11:48:19 AM GMT+8 · usual 6.5 s`.
+- Off the terminal the foot is Silk: the call's name in italic serif, a large figure and a wide gold ribbon. Past the usual time the figure goes past 100 in red and a tick marks the usual time. For five seconds after a shell command ends it says `done in 6:12`, or `done in 7:12 · 0:42 longer than usual`; a failure says `failed at 2:44 · exit 1` and stays until the next shell command starts; an interrupted one says `stopped at 3:32 · interrupted`. The terminal keeps the glyph bar.
+- With `logRows` on `fill`, the docked pane keeps every row of the session (500 at most, up from 80), each on its own, folding none; the wheel scrolls the list alone while the map and the foot stay, and `↑ 12 newer` at its top goes back to the newest.
+
+## 0.13.1-progress.1 (local, 2026-12-01)
+
+A local copy of 0.13.1 with progress for shell commands. Not from upstream.
+
+- A shell command that ran before fills the Shell station's outer ring as it goes, against the median of its last five runs, stopping just short of full until it answers; past its usual time the ring is full, in the accent colour. A command not seen before keeps the ten-minute hand.
+- At the foot of the pane, under everything, a wide bar of large glyphs (`█` done, `░` to go) for the shell command running now, spanning the pane, with a line above it naming the command and saying `2:14 / 6:30 · 34%`. Before a command's first run a block sweeps the track and the line says "running 0:12". Gone when no shell command runs.
+- Its row says `2:14/6:30` in place of "running"; before its first run, "running 0:12".
+- A command typed into the Terminal panel stays open on the map while its tab says a command runs.
+- Runs are kept under a command's program and the words that pick what runs (`npm run build`, `git push`), never its text, in the mod's store as `shellDurations`.
+
 ## 0.13.1 (2026-11-21)
 
 - Vietnamese labels: `language` takes `vi`. The terminal picture's fonts get the two letters its station names need, `ạ` and `ỹ`, and the braille map lets through the letters Vietnamese writes with. Contributed by dung997tb. (#141)

@@ -7,12 +7,14 @@ import type { Board, Entry, StationId, Status } from '../types'
 import { charged } from './cost'
 import type { StepCost } from './cost'
 import { clean } from './map'
+import { remember } from './progress'
 
-const KEEP = 80
+// Enough for a long session's every row: the docked pane lists them all and scrolls.
+const KEEP = 500
 const CREW = 12
 
 // Change the tag when a field of Entry or Board changes: it declines what an earlier version stored.
-const board = atom({ plugin: 'lot-map', key: 'board' } as const, { entries: [], counts: {} } as Board, { shape: 'board-4' })
+const board = atom({ plugin: 'lot-map-logs', key: 'board' } as const, { entries: [], counts: {} } as Board, { shape: 'board-4' })
 
 /** The board as it stands. The engine lists what a module reads and writes from the file that names the atom, so every read and write of the board is made here. */
 export function readBoard($: EngineInterface): Promise<Board> {
@@ -47,6 +49,9 @@ export type Start = {
   startedAt?: number
   endedAt?: number
   patch?: Partial<Pick<Board, 'model' | 'step' | 'switchedAt'>>
+  /** A shell command's key, and how long it took the last times: the row's progress. */
+  key?: string
+  expectedMs?: number
 }
 
 /** The newest rows, and beside them every background task still going, however long ago it started. */
@@ -72,6 +77,8 @@ export async function begin($: EngineInterface, start: Start): Promise<string | 
       ...(start.status !== undefined ? { endedAt: start.endedAt ?? now } : {}),
       ...(start.agentId !== undefined ? { agentId: start.agentId } : {}),
       ...(start.mark !== undefined ? { mark: start.mark } : {}),
+      ...(start.key !== undefined ? { key: start.key } : {}),
+      ...(start.expectedMs !== undefined ? { expectedMs: start.expectedMs } : {}),
     }
     await update($, board, b => ({
       ...b,
@@ -90,19 +97,22 @@ export async function begin($: EngineInterface, start: Start): Promise<string | 
   })
 }
 
-export async function finish($: EngineInterface, id: string | undefined, status: Status, patch?: Pick<Board, 'context'>): Promise<void> {
+export async function finish($: EngineInterface, id: string | undefined, status: Status, patch?: Pick<Board, 'context'>, more?: Pick<Entry, 'exitCode'>): Promise<void> {
   if (id === undefined) return
   await quietly(async () => {
     const now = await $.clock.now()
+    let closed: Entry | undefined
     await update($, board, b => {
       const open = b.entries.find(e => e.id === id && e.status === 'run')
+      closed = open
       return {
         ...b,
         ...patch,
-        entries: b.entries.map(e => (e === open ? { ...e, status, endedAt: now } : e)),
+        entries: b.entries.map(e => (e === open ? { ...e, ...more, status, endedAt: now } : e)),
         ...(open !== undefined && isFault(status) ? { faults: oneMore(b.faults, open.station) } : {}),
       }
     })
+    await keepDuration($, closed, status, now)
   })
 }
 
@@ -116,8 +126,10 @@ export async function background($: EngineInterface, id: string | undefined, tas
 export async function settle($: EngineInterface, task: string, status: Status): Promise<void> {
   await quietly(async () => {
     const now = await $.clock.now()
+    let closed: Entry | undefined
     await update($, board, b => {
       const open = b.entries.find(e => e.task === task && e.status === 'run')
+      closed = open
       if (open === undefined) return b
       return {
         ...b,
@@ -125,7 +137,14 @@ export async function settle($: EngineInterface, task: string, status: Status): 
         ...(isFault(status) ? { faults: oneMore(b.faults, open.station) } : {}),
       }
     })
+    await keepDuration($, closed, status, now)
   })
+}
+
+/** A call that ran to its end keeps how long it took, for the next run's progress; a failed or stopped one does not. */
+async function keepDuration($: EngineInterface, closed: Entry | undefined, status: Status, now: number): Promise<void> {
+  if (closed?.key === undefined || status !== 'ok' || closed.stopped === true) return
+  await remember($, closed.key, now - closed.startedAt)
 }
 
 /**

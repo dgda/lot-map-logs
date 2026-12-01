@@ -16,8 +16,22 @@ export type Entry = {
   status: Status
   /** The subagent whose loop made the call; absent for the main loop. */
   agentId?: string
-  /** The background task the call started; the row stays open until that task reports back. */
+  /**
+   * The background task the call started; the row stays open until that task reports back. A command typed into
+   * the Terminal panel is `terminal:<tab>`, open while that tab says a command runs.
+   */
   task?: string
+  /**
+   * The key the row's durations are kept under: a shell command's program and subcommand (`npm run build`), a
+   * tool's name (`tool:Read`), a subagent's type (`agent:code-reviewer`), a model step, an answer. Never a command's text.
+   */
+  key?: string
+  /** How long the same took the last times, in ms, when it ran before: what the row's progress fills against. */
+  expectedMs?: number
+  /** Closed by an interrupted turn: it neither failed nor finished. */
+  stopped?: boolean
+  /** A failed shell command's exit code, when its answer said it. */
+  exitCode?: number
   /** A moment the map marks: the model changed, or the answer is ready. */
   mark?: 'switch' | 'done'
   /** With `contextCost`: about how many tokens the context grew by with this call's answer. A number, never content. */
@@ -49,10 +63,12 @@ export type Board = {
   minimized?: boolean
   /** How wide the editor draws the map, in CSS pixels; absent, as wide as the pane. Kept between sessions as well. */
   zoom?: number
+  /** How many rows the docked pane's list is scrolled down from its newest. */
+  logOffset?: number
 }
 
 declare module 'claude-code' {
   interface PluginState {
-    'lot-map': { board: Shaped<Board> }
+    'lot-map-logs': { board: Shaped<Board> }
   }
 }

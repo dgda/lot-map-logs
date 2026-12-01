@@ -37,6 +37,7 @@ export const LIST_ROWS = 16
 /**
  * The newest rows first. Finished calls that follow one another at one station fold into a single row.
  * With `apart`, the calls of two subagents never share a row: each row may name its subagent, and a folded one names only the newest.
+ * Without `isFolding`, every call keeps a row of its own: the docked pane's scrolling list, where each row has its ribbon.
  *
  * A call still running is never pushed out by what came after it: past the last row it stays, as the last rows of the
  * list, in place of the oldest finished ones. The map shows it at work for as long as it runs, and the list says the same.
@@ -44,7 +45,7 @@ export const LIST_ROWS = 16
  * Such rows take half the list at most, so the newest calls always have the other half. With more of them still
  * running than that, the last row stands for the rest as a folded row does: `+22`.
  */
-export function foldRows(entries: readonly Entry[], max = LIST_ROWS, apart = false): Row[] {
+export function foldRows(entries: readonly Entry[], max = LIST_ROWS, apart = false, isFolding = true): Row[] {
   const rows: Row[] = []
   const running: Row[] = []
   // Set once a row was left out: from there on nothing is a neighbour of the last row.
@@ -55,7 +56,7 @@ export function foldRows(entries: readonly Entry[], max = LIST_ROWS, apart = fal
     if (e === undefined) continue
     const took = e.endedAt === undefined ? 0 : Math.max(0, e.endedAt - e.startedAt)
     const last = rows[rows.length - 1]
-    if (!isCut && last !== undefined && isPlain(e) && isPlain(last.entry) && last.entry.station === e.station && last.entry.from === e.from && (!apart || last.entry.agentId === e.agentId)) {
+    if (isFolding && !isCut && last !== undefined && isPlain(e) && isPlain(last.entry) && last.entry.station === e.station && last.entry.from === e.from && (!apart || last.entry.agentId === e.agentId)) {
       fold(last, e, took)
       continue
     }

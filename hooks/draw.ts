@@ -3,6 +3,7 @@
 import type { Board, Entry, StationId } from '../types'
 import { formatTokens, shortModel } from './classify'
 import { DARK, LIGHT, lightRules } from './palette'
+import { MOST, progressOf } from './progress'
 import type { Palette } from './palette'
 import { STATIONS } from './setup'
 import type { Setup } from './setup'
@@ -163,6 +164,27 @@ type Scene = {
   spent: Board['spent'] | undefined
 }
 
+/**
+ * The outer ring of a running shell command's station, filled as far as the command has gone: a faint track and,
+ * over it, the arc. It moves by itself between drawings, to where it stops short of full, so a drawing a second
+ * picks it up where it is.
+ */
+function progressRing(x: string, y: string, p: { elapsedMs: number; expectedMs?: number; fraction?: number; isLong: boolean }, c: Palette, isStill: boolean): string {
+  const r = NODE + 8
+  const fraction = p.fraction ?? 0
+  const expected = p.expectedMs ?? 0
+  const at = 1 - fraction
+  const color = p.isLong ? c.accent : c.hot
+  const track = `<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${c.line}" stroke-width="2.2" opacity=".55"/>`
+  const left = expected * MOST - p.elapsedMs
+  const motion = isStill || p.isLong || left <= 0 ? '' : `<animate attributeName="stroke-dashoffset" values="${at.toFixed(4)};${(1 - MOST).toFixed(4)}" dur="${clock(left)}" fill="freeze"/>`
+  return (
+    track +
+    `<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="${at.toFixed(4)}" transform="rotate(-90 ${x} ${y})">` +
+    `${motion}</circle>`
+  )
+}
+
 function station(s: (typeof STATIONS)[number], i: number, { entries, board, now, c, names, isStill, shift, spent }: Scene): { under: string; over: string } {
   const p = place(i, shift)
   const x = n1(p.x)
@@ -203,7 +225,11 @@ function station(s: (typeof STATIONS)[number], i: number, { entries, board, now,
     const hand = (r: number, width: number, lapMs: number, isOnce: boolean): string =>
       `<circle cx="${x}" cy="${y}" r="${r}" fill="none" stroke="${hot}" stroke-width="${width}" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="1" transform="rotate(-90 ${x} ${y})">` +
       `<animate attributeName="stroke-dashoffset" values="1;0" begin="${clock(-(isOnce ? Math.min(elapsed, lapMs) : elapsed % lapMs))}" dur="${clock(lapMs)}" ${isOnce ? 'fill="freeze"' : 'repeatCount="indefinite"'}/></circle>`
-    under += hand(NODE + 4, 2.2, 60_000, false) + hand(NODE + 8, 1.2, 600_000, true)
+    // A shell command that ran before fills the outer ring as it goes, against how long it took the last times; it
+    // stops just short of full until the command answers. One that runs past that time wears the ring full, in the
+    // accent's warmer colour. A command not seen before keeps the ten-minute hand.
+    const known = running.map(e => progressOf(e, now)).find(q => q?.fraction !== undefined && q.expectedMs !== undefined)
+    under += hand(NODE + 4, 2.2, 60_000, false) + (known === undefined ? hand(NODE + 8, 1.2, 600_000, true) : progressRing(x, y, known, c, isStill))
   }
 
   // A lit node wears a ring of its color while something runs; afterwards the ring fades back to the resting line.

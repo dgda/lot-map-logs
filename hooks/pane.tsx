@@ -2,10 +2,14 @@
 // Its buttons write the board and nothing else: a row opened to read, the editor's map folded or zoomed.
 import type { EngineInterface, RenderElement, RenderInputOf, RenderSurface } from 'claude-code'
 
-import type { Board, StationId } from '../types'
+import type { Board, Entry, StationId } from '../types'
 import { change, quietly, readBoard } from './board'
 import { LIST_ROWS, MAP_ASPECT, STATIONS, describeNow, drawMap, foldRows, formatMs, formatTokens, nowParts } from './map'
 import type { Row, Setup } from './map'
+import { clockOf, outcomeOf, progressOf, progressText, stampOf } from './progress'
+import { detailOf } from './details'
+import { footLead, footSilk, progressFor, ribbonAlt, rowRibbon } from './silk'
+import type { Progress } from './silk'
 import { drawTerminalMap } from './terminal'
 import type { TerminalMap } from './terminal'
 
@@ -15,6 +19,66 @@ const LONG_LABEL = 28
 const TIME_COLUMN = 6
 /** The same with `contextCost`, which puts what a call added to the context after its time: `85 ms ~+42k`. */
 const TIME_AND_COST_COLUMN = 12
+/** Off the terminal the time takes a column of one width on every row, so the columns line up: `1 min 02 s +12.0 s`. */
+const TIME_WIDTH = 18
+const TIME_AND_COST_WIDTH = 24
+/** A row under the pointer, lit faintly on any theme. */
+const HOVER_LIGHT = '#80808024'
+/** An empty ribbon, where a row has none, so every row's time starts at the same place. */
+const NO_RIBBON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 8" width="56" height="8"></svg>'
+/** The foot's bar: glyphs for done and to go, how many each run holds (more than any pane is wide), and the sweep's steps. */
+const FULL = '█'
+const EMPTY = '░'
+const BAR_GLYPHS = 240
+const SWEEP_STEPS = 9
+/**
+ * The docked pane's own scrolling of its list, for the `ui.scroll` hook: whether the pane drawn last lists every row
+ * under a map and a foot that stay, and the furthest the list may be scrolled from its newest row.
+ */
+export const listWindow = { last: 0 }
+
+/** How many rows a press of the list's page buttons moves it. */
+const PAGE = 10
+
+/** Where the list lands after a scroll of `by` rows from `offset`, kept between its newest row and `last`. */
+export const scrolledTo = (offset: number, by: number, last: number): number => Math.max(0, Math.min(last, offset + by))
+
+/** The second pane: every row of the session, alone, so the pane's own scrolling is the list's. */
+export const LOG_PANE = 'lot-map-log'
+
+/** Which of the two panes is drawn: the map with its short list and its foot, or the whole log. */
+export type PaneMode = 'map' | 'log'
+
+/**
+ * The card a pressed row opens in place of the list: which row, in which pane, and how far its lines are paged in the
+ * map's pane (the log pane scrolls the card as it scrolls anything). Lost at a reload, as the details themselves are.
+ */
+export const detailCard = { shown: undefined as string | undefined, pane: 'map' as PaneMode, offset: 0, last: 0 }
+
+/**
+ * Opens the card on the row `id` where it was pressed: over the map's pane, floating, paged by its buttons; or in the
+ * log pane in the list's place, drawn whole, the pane scrolling it.
+ */
+export function openDetail($: EngineInterface, id: string, pane: PaneMode): void {
+  detailCard.shown = id
+  detailCard.pane = pane
+  detailCard.offset = 0
+  $.ui.invalidate('ui.render')
+}
+
+
+/** Opens the log pane, or brings it forward. */
+export async function openLog($: EngineInterface, title: string): Promise<void> {
+  await $.ui.open({ id: LOG_PANE, title, focus: true })
+}
+
+/** Closes the card, back to the list as it was. */
+export function closeDetail($: EngineInterface): void {
+  detailCard.shown = undefined
+  detailCard.offset = 0
+  $.ui.invalidate('ui.render')
+}
+
 /**
  * The widths, in CSS pixels, the editor may draw the map at. Its pane is a third of the panel tall and cannot be made
  * taller, so the person zooms the map out until it fits, rows and all. Past the last, the map is as wide as the pane.
@@ -37,24 +101,10 @@ function zoomStep(zoom: number | undefined, by: -1 | 1): number | undefined {
 /** The pane's render input on any surface: `e.surface` narrows it. */
 type PaneInput = { [P in RenderSurface]: RenderInputOf<'Pane', P> }[RenderSurface]
 
-/** How much taller than wide a cell of the desktop's pane is, taken on the low side: about 2.3 was measured on macOS and 2.5 on Linux. */
-const CELL_ASPECT = 2.2
 
-/**
- * Whether a docked pane `bodyRows` tall surely has room for more than `LIST_ROWS` rows below the map. Only then does
- * the list fill the pane; a short one keeps today's 16.
- */
-function isTall(bodyColumns: number, bodyRows: number): boolean {
-  // The 3 are the line of now and two rows to spare, for a row opened to read.
-  const room = Math.floor(bodyRows) - Math.ceil((bodyColumns * MAP_ASPECT) / CELL_ASPECT) - 3
-  // shortcut: the map's height in rows is guessed from its width, a cell taken as `CELL_ASPECT` times as tall as wide
-  // and a row of the list as one cell. A row's height at each text size is not known, and past 920 px the map stops
-  // growing, so a wide pane may keep 16 rows with room for more. Exact once a surface says how tall it drew the map.
-  return bodyColumns > 0 && Number.isFinite(room) && room > LIST_ROWS
-}
 
 /** The pane as it stands now. `above` is the terminal's map, for a person who asked for one. */
-export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, above: TerminalMap): Promise<RenderElement> {
+export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, above: TerminalMap, mode: PaneMode = 'map'): Promise<RenderElement> {
   const { t } = setup
   // The feed's second column fits the longest station name of the language.
   const column = Math.max(8, ...Object.values(t.stations).map(name => name.length))
@@ -78,32 +128,74 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
   // surfaces and seats are untried.
   const isDocked = e.surface === 'desktop' && e.props.placement !== 'inline' && e.props.placement !== 'widget'
   const bodyRows = isDocked ? (e.props.scroll?.bodyRows ?? 0) : 0
+  // Any docked pane with rows to its name lists them all and scrolls them itself, a short one too: its list takes the
+  // rows left under the map and the foot.
+  const isFill = setup.logRows === 'fill' && isDocked && bodyRows > 0
   const kept = foldRows(state.entries, LIST_ROWS, setup.subagentNames)
+  // Off the terminal, a row with a key ends in a slim ribbon of how it went, and its date and time show on hover.
+  let ribbonOf: (p: Progress | undefined) => RenderElement[] = () => []
+  if (e.surface !== 'terminal') {
+    const { Svg } = $.ui.resolve(e)
+    ribbonOf = p => [
+      <Box flexShrink={0} alignSelf="center">
+        {p === undefined ? <Svg source={NO_RIBBON} alt="" width={56} height={8} /> : <Svg source={rowRibbon(p, setup)} alt={ribbonAlt(p, t)} width={56} height={8} />}
+      </Box>,
+    ]
+  }
+  const hasHover = e.surface === 'desktop'
   const drawRow = ({ entry, times, tookMs, tokens, isShared }: Row): RenderElement => {
     const isSwitch = entry.mark === 'switch'
     const mark = isSwitch ? '◆' : entry.status === 'run' ? '●' : entry.status === 'ok' ? '·' : '✕'
     const whole = turnMs.get(entry.id)
     // A row of one moment (a message, what a hook added) took no time: its place in the column holds a dash.
-    const took = entry.endedAt === undefined ? t.running : whole !== undefined && whole > 0 ? formatMs(whole, t) : tookMs > 0 ? formatMs(tookMs, t) : '—'
+    // A running shell command says how far along it is: `▰▰▰▱▱ 2:14/6:30` against its last runs, or, before its
+    // first, "running" and how long it has run.
+    const run = progressOf(entry, now)
+    const runningText = run === undefined ? t.running : run.fraction === undefined ? `${t.running} ${clockOf(run.elapsedMs)}` : (progressText(entry, now) ?? t.running)
+    const took = entry.endedAt === undefined ? runningText : whole !== undefined && whole > 0 ? formatMs(whole, t) : tookMs > 0 ? formatMs(tookMs, t) : '—'
     const isMoment = took === '—'
+    // A folded row's ribbon is its newest call's: the time of that one alone, not the row's sum.
+    const ownMs = whole !== undefined && whole > 0 ? whole : entry.endedAt !== undefined ? Math.max(0, entry.endedAt - entry.startedAt) : 0
+    const progress = progressFor(entry, ownMs, now)
+    const outcome = outcomeOf(entry, ownMs)
+    // A finished run that took longer than usual says by how much, in green: `7.2 s +2.1 s`; one still running past it
+    // is amber; a failed shell command says its exit code, in red.
+    const over =
+      outcome?.state === 'long' && outcome.expectedMs !== undefined
+        ? ` +${formatMs(outcome.tookMs - outcome.expectedMs, t)}`
+        : entry.status === 'err' && entry.exitCode !== undefined
+          ? ` ✕ ${entry.exitCode}`
+          : ''
+    const isRunLong = run?.isLong === true
     // With `contextCost`, what the call added to the context stands after its time, in the time's own colour: whatever
     // reads on this theme for the time reads for the figure. A call whose step was not read yet has none.
     const cost = setup.contextCost && tokens !== undefined ? ` ${isShared ? '~' : ''}+${formatTokens(tokens)}` : ''
     // Theme keys, so the rows read on a light theme as well as on a dark one. A running row is not in Claude's own
     // colour: on a light theme that one stands next to the colour of a failure, and a running call read as a failed one.
-    const color = entry.status === 'run' ? 'ide' : isSwitch ? 'claude' : entry.status === 'ok' ? undefined : 'error'
+    const color = entry.status === 'run' ? (isRunLong ? 'warning' : 'ide') : isSwitch ? 'claude' : entry.status === 'ok' ? undefined : 'error'
     const line = `${mark} ${t.stations[entry.station].padEnd(column)} ${entry.label}${times > 1 ? `  +${times - 1}` : ''}`
     const isDim = entry.status === 'ok' && !isSwitch
     // One row of the pane a row of the feed: the words are cut at the edge, the time keeps a column of its own at the
     // right, so a long label neither wraps nor pushes the time about. A long one can be opened, one at a time.
     const isLong = entry.label.length > LONG_LABEL
     const isOpen = isLong && state.open === entry.id
+    // On hover the row lights. Pressed, with `rowDetails`, it opens what its call carried, and when it ran.
+    const words = (
+      <Text mono size={size} color={color} dimColor={isDim} wrap={isOpen ? 'wrap' : 'truncate-end'}>
+        {line}
+      </Text>
+    )
+    const canOpen = setup.rowDetails && e.surface !== 'terminal'
     return (
-      <Box flexDirection="row" gap={1} alignItems="flex-start">
+      <Box flexDirection="row" gap={1} alignItems="flex-start" {...(hasHover ? { key: `row-${entry.id}`, hover: { backgroundColor: HOVER_LIGHT } } : {})}>
         <Box flexGrow={1} flexShrink={1} minWidth={0}>
-          <Text mono size={size} color={color} dimColor={isDim} wrap={isOpen ? 'wrap' : 'truncate-end'}>
-            {line}
-          </Text>
+          {canOpen ? (
+            <Button key={`detail-${entry.id}`} plain onPress={() => openDetail($, entry.id, mode)}>
+              {words}
+            </Button>
+          ) : (
+            words
+          )}
         </Box>
         {isLong
           ? [
@@ -116,30 +208,106 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
               />,
             ]
           : []}
-        <Box flexShrink={0} minWidth={setup.contextCost ? TIME_AND_COST_COLUMN : TIME_COLUMN} justifyContent="flex-end">
+        {ribbonOf(progress)}
+        <Box
+          flexShrink={0}
+          flexDirection="row"
+          alignItems="flex-start"
+          justifyContent="flex-end"
+          {...(e.surface === 'terminal' ? { minWidth: setup.contextCost ? TIME_AND_COST_COLUMN : TIME_COLUMN } : { width: setup.contextCost ? TIME_AND_COST_WIDTH : TIME_WIDTH })}
+        >
           <Text mono tabular size={size} color={isMoment ? undefined : color} dimColor={isDim || isMoment} wrap="truncate-end">
             {`${took}${cost}`}
           </Text>
+          {over === ''
+            ? []
+            : [
+                <Text mono tabular size={size} color={outcome?.state === 'long' ? 'success' : 'error'} wrap="truncate-end">
+                  {over}
+                </Text>,
+              ]}
         </Box>
       </Box>
     )
   }
+  // The log pane: every row of the session, newest first, each on its own, as tall as they make it, so the pane
+  // scrolls them as it scrolls anything; or the card of a row pressed in it.
+  if (mode === 'log') {
+    const pressedHere = detailCard.pane === 'log' && detailCard.shown !== undefined ? state.entries.find(x => x.id === detailCard.shown) : undefined
+    if (pressedHere !== undefined) return drawDetail($, e, pressedHere, setup, true)
+    const all = foldRows(state.entries, state.entries.length, setup.subagentNames, false)
+    return <Box flexDirection="column">{all.length > 0 ? all.map(drawRow) : [<Text dimColor>{t.nothingYet}</Text>]}</Box>
+  }
   const rows = kept.map(drawRow)
-  const shown = kept.filter(r => r.isHeld !== true).length
-  // A row past `shown` but under `LIST_ROWS` was cut from `kept` to make room for the held calls, so a running one
-  // there is in neither list. Past `LIST_ROWS`, what runs is held in `kept` or counted in its `+N`.
-  const older =
-    setup.logRows === 'fill' && isDocked && isTall(e.props.bodyColumns, bodyRows)
-      ? foldRows(state.entries, state.entries.length, setup.subagentNames)
-          .slice(shown)
-          .filter((r, i) => shown + i < LIST_ROWS || r.entry.status !== 'run')
-      : []
+  // The docked pane that fills lists every row, each on its own, under its map and over its foot, exactly as tall as
+  // the pane: the pane never scrolls, and the list pages with its buttons. The log pane is the one that scrolls.
+  const every = isFill ? foldRows(state.entries, state.entries.length, setup.subagentNames, false) : []
+  // How far the list pages: until its oldest rows stand near its top. How many rows the box shows is not known, so
+  // the bound is generous; past what shows, the box holds less, never too little.
+  listWindow.last = isFill ? Math.max(0, every.length - 5) : 0
+  const offset = isFill ? Math.min(state.logOffset ?? 0, listWindow.last) : 0
   const feed = rows.length > 0 ? rows : [<Text dimColor>{t.nothingYet}</Text>]
   // What runs now at the left, cut if it must be. Where there is no drawing to say them, the context and the model
   // stand at the right, whole; beside the drawing they would be said a second time.
   const now2 = nowParts(state, t)
   const what = now2.what
   const meter = e.surface === 'terminal' ? now2.meter : ''
+  // At the foot of the pane, under everything, a wide bar for the shell command running now (the newest, when
+  // several are): filled against how long it took the last times, or, before its first run, a block that sweeps the
+  // track. Its line above names the command and says where it is. Gone when no shell command runs.
+  const running = state.entries.filter(x => x.station === 'shell').map(x => ({ entry: x, p: progressOf(x, now) })).filter(x => x.p !== undefined)
+  const lead = running[running.length - 1]
+  const footer: RenderElement[] = []
+  // Off the terminal the foot is Silk: a large figure and a wide ribbon for the call running now, and for a few
+  // seconds after a shell command ends, how it went; a failure stays until the next shell command starts.
+  const silkLead = e.surface === 'terminal' ? undefined : footLead(state.entries, now, x => turnMs.get(x.id) ?? (x.endedAt === undefined ? 0 : x.endedAt - x.startedAt))
+  if (silkLead !== undefined && e.surface !== 'terminal') {
+    const { Svg } = $.ui.resolve(e)
+    footer.push(
+      <Box key="progress-foot" flexDirection="column" flexShrink={0} marginTop={1}>
+        <Svg source={footSilk(silkLead.entry, silkLead.progress, silkLead.more, setup, t)} alt={`${t.stations[silkLead.entry.station]}: ${silkLead.entry.label}. ${ribbonAlt(silkLead.progress, t)}`} />
+      </Box>,
+    )
+  } else if (e.surface === 'terminal' && lead !== undefined && lead.p !== undefined) {
+    const { entry, p } = lead
+    const known = p.fraction !== undefined && p.expectedMs !== undefined
+    const percent = known ? Math.round((p.fraction ?? 0) * 100) : 0
+    const figure = known ? `${clockOf(p.elapsedMs)} / ${clockOf(p.expectedMs ?? 0)} · ${p.isLong ? '100%+' : `${percent}%`}` : `${t.running} ${clockOf(p.elapsedMs)}`
+    const more = running.length > 1 ? t.andMore(running.length - 1) : ''
+    const fill = p.isLong ? 'warning' : 'ide'
+    // A run of glyphs longer than any pane, cut at its box: the boxes set the widths, so the bar spans the pane exactly.
+    const glyphs = (char: string, color: string | undefined, isDim: boolean, key: string, width?: string): RenderElement => (
+      <Box key={key} {...(width !== undefined ? { width, flexShrink: 0 } : { flexGrow: 1, flexShrink: 1 })} minWidth={0}>
+        <Text mono size="heading" color={color} dimColor={isDim} wrap="clip">
+          {char.repeat(BAR_GLYPHS)}
+        </Text>
+      </Box>
+    )
+    // Before a command's first run there is no end to fill toward: a fifth of the track sweeps across it, a step a second.
+    const sweep = (Math.floor(p.elapsedMs / 1000) % SWEEP_STEPS) * (80 / (SWEEP_STEPS - 1))
+    const bar = known
+      ? [glyphs(FULL, fill, false, 'bar-done', `${Math.min(100, percent)}%`), glyphs(EMPTY, undefined, true, 'bar-left')]
+      : [glyphs(EMPTY, undefined, true, 'bar-before', `${Math.round(sweep)}%`), glyphs(FULL, fill, false, 'bar-sweep', '20%'), glyphs(EMPTY, undefined, true, 'bar-after')]
+    footer.push(
+      <Box key="progress-foot" flexDirection="column" flexShrink={0} marginTop={1}>
+        <Box flexDirection="row" gap={1} alignItems="flex-start">
+          <Box flexGrow={1} flexShrink={1} minWidth={0}>
+            <Text mono size={size} color="text" wrap="truncate-end">
+              {`${t.stations.shell}: ${entry.label}${more}`}
+            </Text>
+          </Box>
+          <Box flexShrink={0}>
+            <Text mono tabular size={size} color={fill}>
+              {figure}
+            </Text>
+          </Box>
+        </Box>
+        <Box flexDirection="row" minWidth={0}>
+          {bar}
+        </Box>
+      </Box>,
+    )
+  }
   const current = (
     <Box flexDirection="row" gap={1} alignItems="flex-start">
       <Box flexGrow={1} flexShrink={1} minWidth={0}>
@@ -171,6 +339,7 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
         {current}
         <Text dimColor>{tally === '' ? t.noCounts : tally}</Text>
         {feed}
+        {footer}
       </Box>
     )
   }
@@ -190,10 +359,36 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
   const isEditor = e.surface === 'vscode'
   const zoom = isEditor ? state.zoom : undefined
   const map = <Svg source={drawMap(state, now, setup)} alt={`${t.title}. ${describeNow(state, t)}`} {...(zoom !== undefined ? { width: zoom, height: Math.round(zoom * MAP_ASPECT) } : {})} />
+  // A pressed row's card takes the list's place until it is closed; its row gone from the board, it closes itself.
+  const pressed = detailCard.shown === undefined || detailCard.pane !== 'map' ? undefined : state.entries.find(x => x.id === detailCard.shown)
+  if (detailCard.shown !== undefined && detailCard.pane === 'map' && pressed === undefined) detailCard.shown = undefined
+  // The floating card's room, in cells: the pane less its inset, the card's border and padding, its title, its
+  // times, the gap under them and its last line. A guess, as a row's height at each text size is not known.
+  const room = { rows: Math.max(3, Math.floor(bodyRows) - 9), columns: Math.max(10, e.props.bodyColumns - 6) }
+  const card = pressed === undefined ? undefined : drawDetail($, e, pressed, setup, false, room)
   if (!isEditor) {
-    if (older.length > 0) {
-      // The newest and the older rows share the box the surface cuts at its bottom, so the oldest go first and a row
-      // opened to read only pushes older ones out. The held calls stay at the pane's bottom edge; no count of what fits is guessed.
+    if (isFill) {
+      // Every row, newest first, in a box the surface cuts at its bottom; the wheel moves the list, not the pane, so
+      // the map stays at the top and the foot at the bottom. Scrolled down, the list's first line goes back to the newest.
+      // Above the list, a line that pages it ten rows at a time, for a pointer with no wheel: newer, back to the
+      // newest, older. Each part only while there is somewhere to go.
+      const page = (by: number): void => void quietly(() => change($, b => ({ ...b, logOffset: scrolledTo(b.logOffset ?? 0, by, listWindow.last) })))
+      const controls = [
+        ...(offset > 0 ? [<Button key="page-newer" plain dimColor label={`▲ ${t.progress.pageNewer}`} onPress={() => page(-PAGE)} />] : []),
+        ...(offset > 0 ? [<Button key="newest" plain dimColor label={t.progress.newer(offset)} onPress={() => void quietly(() => change($, b => ({ ...b, logOffset: 0 })))} />] : []),
+        ...(offset < listWindow.last ? [<Button key="page-older" plain dimColor label={`▼ ${t.progress.pageOlder}`} onPress={() => page(PAGE)} />] : []),
+        <Button key="open-log" plain dimColor label={`${t.progress.logTitle} ↗`} onPress={() => void quietly(() => openLog($, t.progress.logTitle))} />,
+      ]
+      const back =
+        controls.length > 0
+          ? [
+              <Box key="list-controls" flexDirection="row" gap={2} justifyContent="flex-end" alignItems="flex-start" flexShrink={0}>
+                {controls}
+              </Box>,
+            ]
+          : []
+      // Exactly as tall as the pane, so the pane itself never scrolls: the desktop app sends the wheel to a whole pane
+      // or to nothing, never to a part of one, so the list pages with its buttons and the log pane scrolls it whole.
       return (
         <Box flexDirection="column" height={Math.floor(bodyRows)}>
           <Box flexDirection="column" flexShrink={0}>
@@ -202,13 +397,19 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
           <Box flexDirection="column" flexShrink={0}>
             {current}
           </Box>
-          <Box flexDirection="column" flexShrink={1} minHeight={0} overflow="hidden">
-            {rows.slice(0, shown)}
-            {older.map(drawRow)}
+          <Box flexDirection="column" flexGrow={1} flexShrink={1} minHeight={0} overflow="hidden">
+            {back}
+            {every.length > 0 ? every.slice(offset).map(drawRow) : feed}
           </Box>
-          <Box flexDirection="column" flexShrink={0}>
-            {rows.slice(shown)}
-          </Box>
+          {footer}
+          {card === undefined
+            ? []
+            : [
+                // The card floats over the map and the list, painted last so it lies on top of them.
+                <Box key="detail-float" position="absolute" top={1} bottom={1} left={1} right={1} flexDirection="column" backgroundColor="inverseText">
+                  {card}
+                </Box>,
+              ]}
         </Box>
       )
     }
@@ -216,7 +417,8 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
       <Box flexDirection="column">
         {map}
         {current}
-        {feed}
+        {card ?? feed}
+        {footer}
       </Box>
     )
   }
@@ -234,7 +436,120 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
         <Button key="zoom-in" plain dimColor label={t.zoomIn} onPress={() => quietly(() => setView($, { zoom: zoomStep(zoom, 1) }))} />
         <Button key="hide" plain dimColor label={t.hideMap} onPress={() => quietly(() => setView($, { minimized: true }))} />
       </Box>
-      {feed}
+      {card ?? feed}
+      {footer}
     </Box>
   )
+}
+
+/** The card over the list: the pressed row, when it ran, and what its call carried, line by line from its offset. */
+function drawDetail($: EngineInterface, e: PaneInput, entry: Entry, setup: Setup, isWhole = false, room?: { rows: number; columns: number }): RenderElement {
+  const { t } = setup
+  const { Box, Text, Button, Markdown } = $.ui.resolve(e)
+  const detail = detailOf(entry.id)
+  const start = stampOf(entry.startedAt)
+  const end = entry.endedAt === undefined ? t.running : stampOf(entry.endedAt).time
+  const took = entry.endedAt === undefined ? '' : ` · ${formatMs(Math.max(0, entry.endedAt - entry.startedAt), t)}`
+  const usual = entry.expectedMs !== undefined ? ` · ${t.progress.usual(formatMs(entry.expectedMs, t))}` : ''
+  const code = entry.exitCode !== undefined ? ` · ${t.progress.exit(entry.exitCode)}` : ''
+  // A message's card names its parts as a prompt and its response; a call's, as its input and output.
+  const isMessage = entry.station === 'you'
+  // What the model wrote (a reply, a step's words) is markdown and is drawn as a reply is; a tool's input and output
+  // are drawn as they are, in monospace. A line is what the wheel scrolls by: a markdown part cut at a line inside a
+  // fence opens the fence again, so the rest still draws as code.
+  const isWords = isMessage || entry.station === 'model'
+  type Line = { text: string; kind: 'head' | 'mono' | 'md' }
+  const lines: Line[] = []
+  const part = (name: string, text: string | undefined, kind: 'mono' | 'md'): void => {
+    if (text === undefined || text === '') return
+    lines.push({ text: name, kind: 'head' })
+    for (const line of text.split('\n')) lines.push({ text: line, kind })
+  }
+  if (detail === undefined) lines.push({ text: t.progress.noDetail, kind: 'head' })
+  else {
+    part(isMessage ? t.progress.prompt : t.progress.input, detail.input, isMessage ? 'md' : 'mono')
+    part(isMessage ? t.progress.response : t.progress.output, detail.output, isWords ? 'md' : 'mono')
+  }
+  // In the log pane the card is drawn whole and the pane scrolls it. Floating over the map it shows what fits its
+  // room, from the top: the lines up to the last that fits, counted as they wrap, then `…` and a button that opens the
+  // whole card in the log pane. A markdown part cut inside a fence is closed, so it still draws as code.
+  let shownLines = lines
+  let isCut = false
+  if (!isWhole && room !== undefined) {
+    let used = 0
+    let fits = 0
+    for (const l of lines) {
+      const rows = l.kind === 'head' ? 1 : Math.max(1, Math.ceil(l.text.length / room.columns)) + (l.kind === 'md' && /^\s*(#|\||```|~~~)/.test(l.text) ? 1 : 0)
+      if (used + rows > room.rows) break
+      used += rows
+      fits += 1
+    }
+    isCut = fits < lines.length
+    shownLines = lines.slice(0, fits)
+  }
+  // A run of markdown lines is drawn as one block.
+  const blocks: Line[] = []
+  let fenced = false
+  for (const l of shownLines) {
+    if (l.kind === 'md' && /^\s*(```|~~~)/.test(l.text)) fenced = !fenced
+    if (l.kind !== 'md') fenced = false
+    const prev = blocks[blocks.length - 1]
+    if (l.kind === 'md' && prev?.kind === 'md') prev.text += `\n${l.text}`
+    else blocks.push({ ...l })
+  }
+  const last = blocks[blocks.length - 1]
+  if (isCut && fenced && last?.kind === 'md') last.text += '\n```'
+  return (
+    <Box key="detail-card" flexDirection="column" borderStyle="round" borderColor="subtle" paddingX={1} {...(isWhole ? {} : { flexGrow: 1, minHeight: 0, overflow: 'hidden' as const })}>
+      <Box flexDirection="row" gap={1} alignItems="flex-start" flexShrink={0}>
+        <Box flexGrow={1} flexShrink={1} minWidth={0}>
+          <Text mono bold wrap="truncate-end">
+            {`${t.stations[entry.station]}: ${entry.label}`}
+          </Text>
+        </Box>
+        <Button key="detail-close" plain dimColor label={`✕ ${t.progress.close}`} onPress={() => closeDetail($)} />
+      </Box>
+      <Box flexShrink={0}>
+        <Text size="caption" dimColor wrap="wrap">
+          {`${start.day} · ${start.time} – ${end} ${start.zone}${took}${usual}${code}${detail?.tool !== undefined ? ` · ${detail.tool}` : ''}`}
+        </Text>
+      </Box>
+      <Box flexDirection="column" marginTop={1} {...(isWhole ? {} : { flexGrow: 1, minHeight: 0, overflow: 'hidden' as const })}>
+        {blocks.slice(0, 2000).map(l =>
+          l.kind === 'head' ? (
+            <Text size="caption" dimColor bold>
+              {l.text}
+            </Text>
+          ) : l.kind === 'md' ? (
+            // A markdown block in a box that does not shrink: in the floating card's clipped column it was squeezed
+            // to nothing, while a line of text keeps its height.
+            <Box flexShrink={0} flexDirection="column">
+              <Markdown text={l.text === '' ? ' ' : l.text} />
+            </Box>
+          ) : (
+            <Text mono size="caption" wrap="wrap">
+              {l.text === '' ? ' ' : l.text}
+            </Text>
+          ),
+        )}
+      </Box>
+      {isCut
+        ? [
+            // What did not fit: a quiet ellipsis, and the way to the whole of it.
+            <Box key="detail-more" flexDirection="row" gap={1} alignItems="flex-start" flexShrink={0}>
+              <Box flexGrow={1} flexShrink={1} minWidth={0}>
+                <Text dimColor>…</Text>
+              </Box>
+              <Button key="detail-view-more" plain dimColor label={`${t.progress.viewMore} ↗`} onPress={() => void quietly(() => viewMore($, entry.id, t.progress.logTitle))} />
+            </Box>,
+          ]
+        : []}
+    </Box>
+  )
+}
+
+/** Moves the floating card to the log pane, drawn whole, and brings that pane forward. */
+async function viewMore($: EngineInterface, id: string, title: string): Promise<void> {
+  openDetail($, id, 'log')
+  await openLog($, title)
 }

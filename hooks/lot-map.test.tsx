@@ -12,7 +12,7 @@ import { stringsFor } from './text'
 declare const console: { log: (...args: unknown[]) => void }
 
 const PANE = {
-  plugin: 'lot-map',
+  plugin: 'lot-map-logs',
   component: 'Pane',
   requestId: 'lot-map',
   props: { title: 'Map', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
@@ -2050,47 +2050,47 @@ const isCutting = (boxes: Awaited<ReturnType<typeof listed>>['boxes']): boolean 
 // The number a row ends on: `step 69` and `b/68.py` are rows 69 and 68.
 const numberOf = (row: { text?: string }): number => Number(/(\d+)(?:\.py)?$/.exec(row.text ?? '')?.[1])
 
-test('logRows fill keeps 16 rows in a short docked pane on the desktop, the running call last', { options: { logRows: 'fill' } }, async ($, on) => {
+test('logRows fill lists every row in a short docked pane too, in the box it scrolls, the running call in its place', { options: { logRows: 'fill' } }, async ($, on) => {
   await crowd($, on)
   const { rows, boxes } = await listed($, 'desktop', 40)
-  expect(rows.length).toBe(16)
+  expect(rows.length).toBe(71)
   expect(JSON.stringify(rows[rows.length - 1])).toContain('Wait for the build')
-  expect(isCutting(boxes)).toBe(false)
+  expect(boxes.filter(b => b.props.overflow === 'hidden').length).toBe(1)
+  expect(boxes[0]?.props.height).toBe(40)
 })
 
-test('logRows fill lists the newest and the older rows in one box the surface cuts, the running call held below it', { options: { logRows: 'fill' } }, async ($, on) => {
+test('logRows fill lists every row, newest first and each its own, in one box the surface cuts; the map and the line of now stay', { options: { logRows: 'fill' } }, async ($, on) => {
   await crowd($, on)
   // 90 rows tall, 60 columns wide: surely room for more than 16.
   const { rows, boxes } = await listed($, 'desktop', 90)
   expect(boxes[0]?.props.height).toBe(90)
   expect(rows.length).toBe(71)
   expect(rows.slice(0, 70).map(numberOf)).toEqual(Array.from({ length: 70 }, (_, i) => 69 - i))
+  // The running call stands in its own place, the oldest: the list scrolls to it, and the line of now names it.
   expect(JSON.stringify(rows[70])).toContain('Wait for the build')
   const cut = boxes.filter(b => b.props.overflow === 'hidden')
   expect(cut.length).toBe(1)
-  expect(cut[0]?.props).toMatchObject({ minHeight: 0, flexShrink: 1 })
-  // The cut box holds steps 69 to 0 and nothing that runs: the running call is outside it.
-  expect(cut[0]?.text).not.toContain('●')
-  expect(cut[0]?.text).not.toContain('Wait for the build')
+  expect(cut[0]?.props).toMatchObject({ minHeight: 0, flexShrink: 1, flexGrow: 1 })
   expect(cut[0]?.text).toContain('step 69')
   expect(cut[0]?.text).toContain('b/0.py')
+  expect(cut[0]?.text).toContain('Wait for the build')
   // The map and the line of now keep their size.
   const fixed = boxes.filter(b => b.props.flexShrink === 0)
   expect(fixed.some(b => (b.children?.[0] as { type?: string } | undefined)?.type === 'Svg')).toBe(true)
   expect(fixed.some(b => b.text?.startsWith('Shell: Wait for the build'))).toBe(true)
 })
 
-test('logRows fill in a tall pane with 16 rows or fewer cuts nothing', { options: { logRows: 'fill' } }, async ($, on) => {
+test('logRows fill in a tall pane with 16 rows or fewer lists them all in the box', { options: { logRows: 'fill' } }, async ($, on) => {
   await crowd($, on, 9)
   const { rows, boxes } = await listed($, 'desktop', 90)
   expect(rows.length).toBe(10)
-  expect(isCutting(boxes)).toBe(false)
+  expect(boxes.filter(b => b.props.overflow === 'hidden').length).toBe(1)
 })
 
-test('logRows fill loses no running call at the cut: it is in the box or held below it', { options: { logRows: 'fill' } }, async ($, on) => {
+test('logRows fill folds nothing and loses no running call: each is a row in the box', { options: { logRows: 'fill' } }, async ($, on) => {
   on('clock.now', () => ({ value: 1_000_000 }))
   let n = 0
-  // The first and third calls run on: F, then E, then D, then fifteen finished ones that fold into nothing.
+  // The first and third calls run on: F, then E, then D, then fifteen finished ones, each a row of its own.
   on('tool.call', () => ({ result: n === 0 || n++ === 2 ? { stdout: '', stderr: '', interrupted: false, backgroundTaskId: `b${n}` } : {} }) as never)
   await $.tool.call({ tool: 'Bash', command: 'sleep 1', description: 'Run F', run_in_background: true })
   n = 1
@@ -2099,11 +2099,27 @@ test('logRows fill loses no running call at the cut: it is in the box or held be
   for (let i = 0; i < 15; i++) await $.tool.call({ tool: i % 2 === 0 ? 'Read' : 'Bash', file_path: `/a/b/${i}.py`, command: 'make', description: `step ${i}` })
   const { rows, boxes } = await listed($, 'desktop', 90)
   const label = (r: { text?: string }): string => (r.text ?? '').replace(/^[·●✕◆] \S+\s+/, '')
-  expect(rows.map(label)).toEqual([...Array.from({ length: 15 }, (_, i) => (14 - i) % 2 === 0 ? `b/${14 - i}.py` : `step ${14 - i}`), 'Run D', 'b/E.py', 'Run F'])
+  expect(rows.map(label)).toEqual([...Array.from({ length: 15 }, (_, i) => ((14 - i) % 2 === 0 ? `b/${14 - i}.py` : `step ${14 - i}`)), 'Run D', 'b/E.py', 'Run F'])
   const cut = boxes.filter(b => b.props.overflow === 'hidden')
-  expect(cut[0]?.text).toContain('Run D')
-  expect(cut[0]?.text).toContain('b/E.py')
-  expect(cut[0]?.text).not.toContain('Run F')
+  for (const name of ['Run D', 'b/E.py', 'Run F']) expect(cut[0]?.text).toContain(name)
+})
+
+test('logRows fill pages the list ten rows at a time with its buttons, and goes back to the newest', { options: { logRows: 'fill' } }, async ($, on) => {
+  await crowd($, on)
+  const mount = () => $.ui.mount({ ...PANE, surface: 'desktop', props: { ...PANE.props, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 90 } } })
+  let ui = await mount()
+  expect(await ui.find({ type: 'Button', text: /▲/ })).toBeUndefined()
+  await ui.press({ key: 'page-older' })
+  await ui.unmount()
+  ui = await mount()
+  const first = await ui.find({ type: 'Text', text: /^[·●✕◆] / })
+  expect(numberOf(first ?? {})).toBe(59)
+  expect(await ui.find({ type: 'Button', text: /↑ 10/ })).toBeDefined()
+  await ui.press({ key: 'page-newer' })
+  await ui.unmount()
+  ui = await mount()
+  expect(numberOf((await ui.find({ type: 'Text', text: /^[·●✕◆] / })) ?? {})).toBe(69)
+  await ui.unmount()
 })
 
 test('logRows fill draws the cut box where a cell of 2.2 to 1 leaves room for more than 16 rows', { options: { logRows: 'fill' } }, async ($, on) => {

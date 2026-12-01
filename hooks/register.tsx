@@ -7,7 +7,11 @@ import { background, begin, change, charge, compactionWindowOf, contextOf, finis
 import { stepCosts } from './cost'
 import { classify, clean, firstLine, keepNewest, memoryIds, setupFrom, shortModel, taskNotice, taskOf } from './map'
 import type { Setup } from './map'
-import { ZOOMS, drawPane } from './pane'
+import { inputOf, keepDetail, textOf } from './details'
+import { LOG_PANE, ZOOMS, drawPane, openLog } from './pane'
+import { SHELL_TOOLS, exitCodeOf, expectedMs, remember, toolKey } from './progress'
+import { AFTER_MS } from './silk'
+import { readBoard } from './board'
 import { terminalMap } from './terminal'
 
 const PANE = 'lot-map'
@@ -15,6 +19,15 @@ const PANE = 'lot-map'
 const CREW_NAMES = 32
 /** How many refusals are remembered until their calls come by: a call that never comes would stay for the whole session. */
 const REFUSALS_KEPT = 64
+/** A command typed into the Terminal panel answers once it is typed; its row stays open under this task while its tab runs. */
+const TERMINAL_TASK = 'terminal:'
+/** How often the pane is drawn again while a call with a key runs, so its progress moves; and how often a tab is asked. */
+const PROGRESS_TICK_MS = 1000
+const TAB_EVERY_TICKS = 3
+/** A Terminal panel command whose tab can't be read is let go after this long. */
+const TAB_GIVE_UP_MS = 2 * 60 * 60_000
+/** The key a whole answer's durations are kept under, from the person's message to it. */
+const TURN_KEY = 'turn'
 
 /** What a settings hook added to the context: shown as the hook acting and, when it brought records, as memory. */
 async function noteContext($: EngineInterface, context: readonly string[] | undefined, when: string, setup: Setup): Promise<void> {
@@ -34,6 +47,62 @@ async function noteContext($: EngineInterface, context: readonly string[] | unde
     from: 'inbound',
     status: 'ok',
   })
+}
+
+/**
+ * Whether the Terminal panel says a command still runs in `tab`: false once it is back at its prompt or closed,
+ * undefined when the panel can't be read. Only the tab's id and its running flag are read, never its output.
+ */
+async function tabIsBusy($: EngineInterface, tab: string): Promise<boolean | undefined> {
+  return quietly(async () => {
+    const answer = await $.mcp.call('terminal', 'list_terminal_tabs', {})
+    const text = answer.content.map(c => (c.type === 'text' && 'text' in c && typeof c.text === 'string' ? c.text : '')).join('\n')
+    const parsed: unknown = JSON.parse(text)
+    const tabs: unknown[] = Array.isArray(parsed) ? parsed : Array.isArray((parsed as { tabs?: unknown } | null)?.tabs) ? (parsed as { tabs: unknown[] }).tabs : []
+    if (tabs.length === 0) return undefined
+    const found = tabs.find(x => x !== null && typeof x === 'object' && ((x as Record<string, unknown>).tab_id === tab || (x as Record<string, unknown>).tabId === tab))
+    if (found === undefined) return false
+    const running = (found as Record<string, unknown>).running ?? (found as Record<string, unknown>).isRunning
+    return typeof running === 'boolean' ? running : undefined
+  })
+}
+
+// While a call with a key runs, the pane is drawn again each second, so that its ring, its row and the foot move; the
+// drawing stops when none runs and the foot has said how the last one ended. A reload loses the interval and
+// `session.start` starts it again.
+let ticker: { cancel(): void } | undefined
+let ticks = 0
+
+async function progressTick($: EngineInterface): Promise<void> {
+  ticks += 1
+  const b = await readBoard($)
+  const now = await $.clock.now()
+  const running = b.entries.filter(x => x.status === 'run' && (x.key !== undefined || x.task?.startsWith(TERMINAL_TASK) === true))
+  const isSaying = b.entries.some(x => x.station === 'shell' && x.key !== undefined && x.endedAt !== undefined && now - x.endedAt <= AFTER_MS + PROGRESS_TICK_MS)
+  if (running.length === 0 && !isSaying) {
+    ticker?.cancel()
+    ticker = undefined
+    return
+  }
+  if (ticks % TAB_EVERY_TICKS === 0) {
+    for (const x of running.filter(r => r.task?.startsWith(TERMINAL_TASK))) {
+      const task = x.task as string
+      const busy = await tabIsBusy($, task.slice(TERMINAL_TASK.length))
+      if (busy === false) await settle($, task, 'ok')
+      else if (busy === undefined && now - x.startedAt > TAB_GIVE_UP_MS) await settle($, task, 'ok')
+    }
+  }
+  $.ui.invalidate('ui.render')
+}
+
+function watchProgress($: EngineInterface): void {
+  if (ticker !== undefined) return
+  // A refused interval costs the motion alone: the rows and the ring still say where the command was at each drawing.
+  try {
+    ticker = $.clock.every(PROGRESS_TICK_MS, () => void quietly(() => progressTick($)))
+  } catch {
+    ticker = undefined
+  }
 }
 
 export const register: Register = (on, options) => {
@@ -63,8 +132,10 @@ export const register: Register = (on, options) => {
   // With `contextCost`: which calls each step of the main loop answered, and what the context grew by over it.
   const costs = stepCosts(setup.contextCost)
 
+
   on('session.start', async ($, e, next) => {
     await quietly(() => $.command.register({ name: 'lot-map', description: t.command }))
+    await quietly(() => $.command.register({ name: 'lot-map-log', description: t.progress.logCommand }))
     // Where no surface is attached yet, as in the desktop app at its start, an open has nowhere to go and the
     // engine says so in the transcript. The pane is opened once a surface joins instead. If the roster cannot
     // be read, the open is tried as before. With `openAtStart` off the pane waits for `/lot-map`.
@@ -83,6 +154,9 @@ export const register: Register = (on, options) => {
       const kept = await $.store.get(modelKey)
       if (lastModel === undefined && typeof kept === 'string') lastModel = kept
     })
+    await quietly(async () => {
+      if ((await readBoard($)).entries.some(x => x.status === 'run' && (x.key !== undefined || x.task?.startsWith(TERMINAL_TASK) === true))) watchProgress($)
+    })
     return next(e)
   })
 
@@ -99,6 +173,10 @@ export const register: Register = (on, options) => {
   // The text of the last prompt that was not a task's notification: a person's, a peer's, a trigger's. `turn.start`
   // is not told where its text comes from, and `prompt.submit` is.
   let spoken: string | undefined
+  // When the person's message came, for how long the answer took: kept under one key, for the answer's row.
+  let askedAt: number | undefined
+  // The row of that message, so its card can hold the response as well.
+  let askedRow: string | undefined
   on('turn.start', async ($, e, next) => {
     // A message that only looks like a notification, pasted from a log, is a message.
     const notice = e.agentId === undefined && e.text !== spoken ? taskNotice(e.text) : undefined
@@ -109,7 +187,10 @@ export const register: Register = (on, options) => {
     } else if (e.agentId === undefined && e.text !== '') {
       // A new message clears what went wrong on the way to the last answer.
       await quietly(() => change($, b => (b.faults === undefined ? b : { ...b, faults: {} })))
-      await begin($, { station: 'you', label: t.newMessage, from: 'inbound', status: 'ok' })
+      askedAt = await quietly(() => $.clock.now())
+      const said = await begin($, { station: 'you', label: t.newMessage, from: 'inbound', status: 'ok' })
+      askedRow = said
+      if (setup.rowDetails) keepDetail(said, { input: e.text })
     }
     return next(e)
   })
@@ -153,15 +234,22 @@ export const register: Register = (on, options) => {
     }
     // The calls whose answers this step is sent with: those made since the last step. A call this step starts is the next one's.
     const answered = isMain ? costs.stepStarted() : []
+    const stepKey = `step:${shortModel(e.model)}`
+    const stepExpected = await quietly(() => expectedMs($, stepKey))
     const id = await begin($, {
+      key: stepKey,
+      ...(stepExpected !== undefined ? { expectedMs: stepExpected } : {}),
       station: 'model',
       label: `${shortModel(e.model)} · ${t.step(e.index + 1)}${isMain ? '' : ` · ${crew.get(e.agentId ?? '') ?? t.subagent}`}`,
       from: isMain ? 'core' : 'agents',
       // The model's name is drawn as text too: cleaned like a label before it is kept.
       ...(isMain ? { patch: { model: clean(e.model, 60), step: e.index + 1 } } : { agentId: e.agentId }),
     })
+    watchProgress($)
     try {
-      return yield* next(e)
+      const stepped = yield* next(e)
+      if (setup.rowDetails) keepDetail(id, { output: [stepped.answer, ...(stepped.toolUses ?? []).map(u => `→ ${(u as { name?: string }).name ?? ''}`)].filter(Boolean).join('\n') })
+      return stepped
     } finally {
       if (isMain) {
         if (setup.contextWindow === 'compaction' && measuredFor !== e.model) {
@@ -192,18 +280,31 @@ export const register: Register = (on, options) => {
     } else {
       // What the last step's calls added would show only in the next turn's first reading, beside the next message: none.
       costs.turnEnded()
-      await begin($, {
+      // The answer's row keeps how long it took against the answers before it; an interrupted one keeps nothing.
+      const asked = askedAt
+      askedAt = undefined
+      const now = await quietly(() => $.clock.now())
+      const answerMs = !e.isAborted && asked !== undefined && now !== undefined ? now - asked : undefined
+      const answerExpected = answerMs === undefined ? undefined : await quietly(() => expectedMs($, TURN_KEY))
+      const answered2 = await begin($, {
         station: 'you',
         label: e.isAborted ? t.turnAborted : t.answerReady,
         status: e.isAborted ? 'err' : 'ok',
         ...(e.isAborted ? {} : { mark: 'done' as const }),
+        ...(answerMs !== undefined ? { key: TURN_KEY, ...(answerExpected !== undefined ? { expectedMs: answerExpected } : {}) } : {}),
       })
+      if (answerMs !== undefined) await quietly(() => remember($, TURN_KEY, answerMs))
+      if (setup.rowDetails) {
+        keepDetail(answered2, { output: e.answer })
+        keepDetail(askedRow, { output: e.answer })
+      }
+      askedRow = undefined
       // An interrupted call never reports back; left alone its row would pulse for the rest of the session.
       await quietly(async () => {
         const now = await $.clock.now()
         await change($, b => ({
           ...b,
-          entries: b.entries.map(x => (x.status === 'run' && x.from === 'core' && x.task === undefined ? { ...x, status: 'ok' as const, endedAt: now } : x)),
+          entries: b.entries.map(x => (x.status === 'run' && x.from === 'core' && x.task === undefined ? { ...x, status: 'ok' as const, endedAt: now, ...(e.isAborted ? { stopped: true } : {}) } : x)),
         }))
       })
     }
@@ -211,21 +312,35 @@ export const register: Register = (on, options) => {
   })
 
   on('tool.call', async ($, e, next) => {
+    const input = e as unknown as Record<string, unknown>
+    // A shell command's key and how long it took the last times, for its progress: the key is a program's name and
+    // the words that pick what runs, never the command's text.
+    const key = toolKey(e.tool, input)
     const id = await quietly(async () => {
-      const seen = classify(e.tool, e as unknown as Record<string, unknown>, setup)
-      return begin($, { ...seen, ...(e.agentId === undefined ? { from: 'core' as const } : { from: 'agents' as const, agentId: e.agentId }) })
+      const seen = classify(e.tool, input, setup)
+      const expected = key === undefined ? undefined : await quietly(() => expectedMs($, key))
+      return begin($, {
+        ...seen,
+        ...(e.agentId === undefined ? { from: 'core' as const } : { from: 'agents' as const, agentId: e.agentId }),
+        ...(key !== undefined ? { key, ...(expected !== undefined ? { expectedMs: expected } : {}) } : {}),
+      })
     })
+    if (key !== undefined) watchProgress($)
+    if (setup.rowDetails) keepDetail(id, { tool: e.tool, input: textOf(inputOf(input)) })
     // A subagent's calls fill its own context, which the engine does not report: only the main loop's are counted.
     if (id !== undefined && e.agentId === undefined) costs.called(id)
     try {
       const ran = await next(e)
+      if (setup.rowDetails) keepDetail(id, { output: ran.deny ?? ran.text ?? textOf(ran.result) })
       const wasRefused = ran.deny !== undefined || (e.tool_use_id !== undefined && refused.delete(e.tool_use_id))
-      const task = wasRefused || ran.isError === true ? undefined : taskOf(ran.result)
+      const tab = e.tool === 'mcp__terminal__run_in_terminal' && !wasRefused && ran.isError !== true ? /"tab_id"\s*:\s*"([\w-]{1,64})"/.exec(ran.text ?? '')?.[1] : undefined
+      const task = wasRefused || ran.isError === true ? undefined : tab !== undefined ? `${TERMINAL_TASK}${tab}` : taskOf(ran.result)
       if (task !== undefined) {
         await background($, id, task)
         return ran
       }
-      await finish($, id, wasRefused ? 'block' : ran.isError === true ? 'err' : 'ok')
+      const code = ran.isError === true && SHELL_TOOLS.has(e.tool) ? exitCodeOf(ran.text) : undefined
+      await finish($, id, wasRefused ? 'block' : ran.isError === true ? 'err' : 'ok', undefined, code !== undefined ? { exitCode: code } : undefined)
       return ran
     } catch (failure) {
       await finish($, id, 'err')
@@ -297,7 +412,9 @@ export const register: Register = (on, options) => {
     })
 
     on('session.compact', async ($, e, next) => {
-      const id = await begin($, { station: 'model', label: t.compacting })
+      const compactExpected = await quietly(() => expectedMs($, 'compact'))
+      const id = await begin($, { station: 'model', label: t.compacting, key: 'compact', ...(compactExpected !== undefined ? { expectedMs: compactExpected } : {}) })
+      watchProgress($)
       // After a compaction the context starts again: no call before it gets a figure, and the next step only sets the mark.
       costs.compacted()
       try {
@@ -312,4 +429,11 @@ export const register: Register = (on, options) => {
   }
 
   on('ui.render', { component: 'Pane', requestId: PANE }, ($, e) => drawPane($, e, setup, above))
+  // The log pane: every row alone, so its own scrolling, the wheel's and its scroll bar, is the list's.
+  on('ui.render', { component: 'Pane', requestId: LOG_PANE }, ($, e) => drawPane($, e, setup, above, 'log'))
+  on('command.run', { command: 'lot-map-log' }, async $ => {
+    await openLog($, t.progress.logTitle)
+    return { text: t.progress.logTitle }
+  })
+
 }

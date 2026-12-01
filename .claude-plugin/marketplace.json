@@ -1,12 +1,12 @@
 {
-  "name": "lot-map",
-  "description": "A live map of Claude Code's work, drawn beside the chat",
+  "name": "lot-map-logs",
+  "description": "lot-map-logs: a fork of alexeyw/lot-map with progress for every call, a scrolling work log and row details",
   "owner": {
-    "name": "alexeyw"
+    "name": "dgda"
   },
   "plugins": [
     {
-      "name": "lot-map",
+      "name": "lot-map-logs",
       "source": "./"
     }
   ]

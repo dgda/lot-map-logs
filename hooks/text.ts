@@ -46,6 +46,33 @@ export type Strings = {
   seconds: (s: string) => string
   minutes: (m: number, s: number) => string
   hours: (h: number, m: number) => string
+  /** The progress of a row and of the pane's foot: how long a call took against how long it usually takes. */
+  progress: {
+    of: string
+    firstRun: string
+    pastUsual: (d: string) => string
+    doneIn: (d: string) => string
+    longer: (d: string) => string
+    failedAt: (d: string) => string
+    exit: (n: number) => string
+    stoppedAt: (d: string) => string
+    interrupted: string
+    usual: (d: string) => string
+    newer: (n: number) => string
+    pageNewer: string
+    pageOlder: string
+    /** The log pane's title, and its command's description. */
+    logTitle: string
+    viewMore: string
+    logCommand: string
+    /** The detail pane of a pressed row. */
+    input: string
+    output: string
+    prompt: string
+    response: string
+    close: string
+    noDetail: string
+  }
 }
 
 const en: Strings = {
@@ -101,6 +128,30 @@ const en: Strings = {
   seconds: s => `${s} s`,
   minutes: (m, s) => `${m} min ${s} s`,
   hours: (h, m) => `${h} h ${m} min`,
+  progress: {
+    of: 'of',
+    firstRun: 'first run',
+    pastUsual: d => `${d} past usual`,
+    doneIn: d => `done in ${d}`,
+    longer: d => `${d} longer than usual`,
+    failedAt: d => `failed at ${d}`,
+    exit: n => `exit ${n}`,
+    stoppedAt: d => `stopped at ${d}`,
+    interrupted: 'interrupted',
+    usual: d => `usual ${d}`,
+    newer: n => `↑ ${n} newer`,
+    pageNewer: 'newer',
+    pageOlder: 'older',
+    logTitle: 'Work log',
+    viewMore: 'View more',
+    logCommand: 'Open every row of the session in a pane that scrolls',
+    input: 'Input',
+    output: 'Output',
+    prompt: 'Prompt',
+    response: 'Response',
+    close: 'Close',
+    noDetail: 'Nothing was kept for this row. With rowDetails on, the newest 400 calls keep what they carried, until the session ends.',
+  },
 }
 
 const ru: Strings = {
@@ -156,6 +207,30 @@ const ru: Strings = {
   seconds: s => `${s} с`,
   minutes: (m, s) => `${m} мин ${s} с`,
   hours: (h, m) => `${h} ч ${m} мин`,
+  progress: {
+    of: 'из',
+    firstRun: 'первый запуск',
+    pastUsual: d => `на ${d} дольше обычного`,
+    doneIn: d => `готово за ${d}`,
+    longer: d => `на ${d} дольше обычного`,
+    failedAt: d => `сбой на ${d}`,
+    exit: n => `код ${n}`,
+    stoppedAt: d => `остановлено на ${d}`,
+    interrupted: 'прервано',
+    usual: d => `обычно ${d}`,
+    newer: n => `↑ ещё ${n} новее`,
+    pageNewer: 'новее',
+    pageOlder: 'старее',
+    logTitle: 'Журнал работы',
+    viewMore: 'Показать всё',
+    logCommand: 'Открыть все строки сессии в прокручиваемой панели',
+    input: 'Ввод',
+    output: 'Вывод',
+    prompt: 'Запрос',
+    response: 'Ответ',
+    close: 'Закрыть',
+    noDetail: 'Для этой строки ничего не сохранено. С rowDetails последние 400 вызовов хранят свои данные до конца сессии.',
+  },
 }
 
 const es: Strings = {
@@ -211,6 +286,30 @@ const es: Strings = {
   seconds: s => `${s} s`,
   minutes: (m, s) => `${m} min ${s} s`,
   hours: (h, m) => `${h} h ${m} min`,
+  progress: {
+    of: 'de',
+    firstRun: 'primera vez',
+    pastUsual: d => `${d} más de lo habitual`,
+    doneIn: d => `hecho en ${d}`,
+    longer: d => `${d} más de lo habitual`,
+    failedAt: d => `falló a los ${d}`,
+    exit: n => `salida ${n}`,
+    stoppedAt: d => `detenido a los ${d}`,
+    interrupted: 'interrumpido',
+    usual: d => `habitual ${d}`,
+    newer: n => `↑ ${n} más recientes`,
+    pageNewer: 'más nuevos',
+    pageOlder: 'más antiguos',
+    logTitle: 'Registro de trabajo',
+    viewMore: 'Ver más',
+    logCommand: 'Abrir todas las filas de la sesión en un panel con desplazamiento',
+    input: 'Entrada',
+    output: 'Salida',
+    prompt: 'Mensaje',
+    response: 'Respuesta',
+    close: 'Cerrar',
+    noDetail: 'No se guardó nada de esta fila. Con rowDetails, las 400 llamadas más recientes guardan lo que llevaron hasta que acaba la sesión.',
+  },
 }
 
 const fr: Strings = {
@@ -266,6 +365,30 @@ const fr: Strings = {
   seconds: s => `${s.replace('.', ',')} s`,
   minutes: (m, s) => `${m} min ${s} s`,
   hours: (h, m) => `${h} h ${m} min`,
+  progress: {
+    of: 'sur',
+    firstRun: 'première fois',
+    pastUsual: d => `${d} de plus que d’habitude`,
+    doneIn: d => `fini en ${d}`,
+    longer: d => `${d} de plus que d’habitude`,
+    failedAt: d => `échec à ${d}`,
+    exit: n => `code ${n}`,
+    stoppedAt: d => `arrêté à ${d}`,
+    interrupted: 'interrompu',
+    usual: d => `d’habitude ${d}`,
+    newer: n => `↑ ${n} plus récents`,
+    pageNewer: 'plus récents',
+    pageOlder: 'plus anciens',
+    logTitle: 'Journal de travail',
+    viewMore: 'Voir plus',
+    logCommand: 'Ouvrir toutes les lignes de la session dans un panneau défilant',
+    input: 'Entrée',
+    output: 'Sortie',
+    prompt: 'Message',
+    response: 'Réponse',
+    close: 'Fermer',
+    noDetail: 'Rien n’a été gardé pour cette ligne. Avec rowDetails, les 400 derniers appels gardent ce qu’ils portaient jusqu’à la fin de la session.',
+  },
 }
 
 const de: Strings = {
@@ -321,6 +444,30 @@ const de: Strings = {
   seconds: s => `${s.replace('.', ',')} s`,
   minutes: (m, s) => `${m} Min. ${s} s`,
   hours: (h, m) => `${h} Std. ${m} Min.`,
+  progress: {
+    of: 'von',
+    firstRun: 'erster Lauf',
+    pastUsual: d => `${d} länger als sonst`,
+    doneIn: d => `fertig in ${d}`,
+    longer: d => `${d} länger als sonst`,
+    failedAt: d => `Fehler nach ${d}`,
+    exit: n => `Exit ${n}`,
+    stoppedAt: d => `gestoppt nach ${d}`,
+    interrupted: 'unterbrochen',
+    usual: d => `sonst ${d}`,
+    newer: n => `↑ ${n} neuere`,
+    pageNewer: 'neuere',
+    pageOlder: 'ältere',
+    logTitle: 'Arbeitsprotokoll',
+    viewMore: 'Mehr anzeigen',
+    logCommand: 'Alle Zeilen der Sitzung in einem scrollbaren Bereich öffnen',
+    input: 'Eingabe',
+    output: 'Ausgabe',
+    prompt: 'Nachricht',
+    response: 'Antwort',
+    close: 'Schließen',
+    noDetail: 'Für diese Zeile wurde nichts behalten. Mit rowDetails behalten die neuesten 400 Aufrufe ihre Inhalte bis zum Ende der Sitzung.',
+  },
 }
 
 const it: Strings = {
@@ -376,6 +523,30 @@ const it: Strings = {
   seconds: s => `${s.replace('.', ',')} s`,
   minutes: (m, s) => `${m} min ${s} s`,
   hours: (h, m) => `${h} h ${m} min`,
+  progress: {
+    of: 'di',
+    firstRun: 'prima volta',
+    pastUsual: d => `${d} oltre il solito`,
+    doneIn: d => `fatto in ${d}`,
+    longer: d => `${d} più del solito`,
+    failedAt: d => `fallito a ${d}`,
+    exit: n => `uscita ${n}`,
+    stoppedAt: d => `fermato a ${d}`,
+    interrupted: 'interrotto',
+    usual: d => `di solito ${d}`,
+    newer: n => `↑ ${n} più recenti`,
+    pageNewer: 'più recenti',
+    pageOlder: 'più vecchi',
+    logTitle: 'Registro di lavoro',
+    viewMore: 'Mostra di più',
+    logCommand: 'Apri tutte le righe della sessione in un pannello scorrevole',
+    input: 'Input',
+    output: 'Output',
+    prompt: 'Messaggio',
+    response: 'Risposta',
+    close: 'Chiudi',
+    noDetail: 'Per questa riga non è stato conservato nulla. Con rowDetails le 400 chiamate più recenti conservano ciò che portavano fino alla fine della sessione.',
+  },
 }
 
 // European Portuguese.
@@ -432,6 +603,30 @@ const pt: Strings = {
   seconds: s => `${s.replace('.', ',')} s`,
   minutes: (m, s) => `${m} min ${s} s`,
   hours: (h, m) => `${h} h ${m} min`,
+  progress: {
+    of: 'de',
+    firstRun: 'primeira vez',
+    pastUsual: d => `${d} além do habitual`,
+    doneIn: d => `feito em ${d}`,
+    longer: d => `${d} mais do que o habitual`,
+    failedAt: d => `falhou aos ${d}`,
+    exit: n => `saída ${n}`,
+    stoppedAt: d => `parado aos ${d}`,
+    interrupted: 'interrompido',
+    usual: d => `habitual ${d}`,
+    newer: n => `↑ ${n} mais recentes`,
+    pageNewer: 'mais recentes',
+    pageOlder: 'mais antigos',
+    logTitle: 'Registo de trabalho',
+    viewMore: 'Ver mais',
+    logCommand: 'Abrir todas as linhas da sessão num painel com deslocamento',
+    input: 'Entrada',
+    output: 'Saída',
+    prompt: 'Mensagem',
+    response: 'Resposta',
+    close: 'Fechar',
+    noDetail: 'Nada foi guardado para esta linha. Com rowDetails, as 400 chamadas mais recentes guardam o que levaram até ao fim da sessão.',
+  },
 }
 
 // Vietnamese. Two station names keep the word Vietnamese speakers use as it is, as Italian keeps
@@ -491,6 +686,30 @@ const vi: Strings = {
   seconds: s => `${s.replace('.', ',')} giây`,
   minutes: (m, s) => `${m} phút ${s} giây`,
   hours: (h, m) => `${h} giờ ${m} phút`,
+  progress: {
+    of: '/',
+    firstRun: 'lần đầu',
+    pastUsual: d => `quá ${d} so với thường lệ`,
+    doneIn: d => `xong sau ${d}`,
+    longer: d => `lâu hơn thường lệ ${d}`,
+    failedAt: d => `lỗi sau ${d}`,
+    exit: n => `mã thoát ${n}`,
+    stoppedAt: d => `dừng sau ${d}`,
+    interrupted: 'bị ngắt',
+    usual: d => `thường ${d}`,
+    newer: n => `↑ ${n} mới hơn`,
+    pageNewer: 'mới hơn',
+    pageOlder: 'cũ hơn',
+    logTitle: 'Nhật ký công việc',
+    viewMore: 'Xem thêm',
+    logCommand: 'Mở mọi dòng của phiên trong một ngăn có thể cuộn',
+    input: 'Đầu vào',
+    output: 'Đầu ra',
+    prompt: 'Lời nhắn',
+    response: 'Phản hồi',
+    close: 'Đóng',
+    noDetail: 'Không lưu gì cho dòng này. Khi bật rowDetails, 400 lệnh gọi mới nhất giữ nội dung đến hết phiên.',
+  },
 }
 
 const TABLES = new Map<unknown, Strings>([['en', en], ['ru', ru], ['es', es], ['fr', fr], ['de', de], ['it', it], ['pt', pt], ['vi', vi]])

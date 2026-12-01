@@ -1,15 +1,15 @@
 {
-  "name": "lot-map",
-  "version": "0.13.1",
-  "description": "A live map beside the chat: memory, files, shell, web, model, agents, skills and hooks light up as they are used",
+  "name": "lot-map-logs",
+  "version": "0.13.1-logs.1",
+  "description": "A fork of lot-map: the live map beside the chat, with progress for every call, a scrolling work log and a card of what each call carried",
   "author": {
-    "name": "Aleksei Volodin",
-    "url": "https://github.com/alexeyw"
+    "name": "dgda, from lot-map by Aleksei Volodin",
+    "url": "https://github.com/dgda"
   },
-  "homepage": "https://github.com/alexeyw/lot-map",
-  "repository": "https://github.com/alexeyw/lot-map",
-  "supportUrl": "https://github.com/alexeyw/lot-map/issues",
-  "privacyPolicyUrl": "https://github.com/alexeyw/lot-map/blob/main/PRIVACY.md",
+  "homepage": "https://github.com/dgda/lot-map-logs",
+  "repository": "https://github.com/dgda/lot-map-logs",
+  "supportUrl": "https://github.com/dgda/lot-map-logs/issues",
+  "privacyPolicyUrl": "https://github.com/dgda/lot-map-logs/blob/logs/PRIVACY.md",
   "keywords": ["mod", "map", "visualization", "activity", "tool calls", "hooks", "subagents", "memory"],
   "license": "MIT",
   "icon": "./.claude-plugin/icon.png",
@@ -123,6 +123,12 @@
       "title": "What each call adds to the context",
       "default": false,
       "description": "Each row says about how many tokens the context grew by with its call's answer, and the map adds each station's sum to its count. An estimate: the growth of one model step, which also holds the model's own words, what hooks added and, at the start of a turn, the message, shared among that step's calls. It shows one step late, and a call whose step was the last of a turn gets none."
+    },
+    "rowDetails": {
+      "type": "boolean",
+      "title": "Open a row to read what its call carried",
+      "default": false,
+      "description": "Pressing a row in the desktop app opens a pane with what its call carried: a tool's input and answer, a message, a model step's words. Held in memory for the session alone, never written to disk: the newest 400 calls, each part cut at 20,000 characters. Off, the mod keeps names alone, as always."
     },
     "contextWindow": {
       "type": "string",

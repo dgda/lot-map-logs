@@ -53,6 +53,8 @@ export type Setup = {
   subagentNames: boolean
   /** Whether a row says about how much its call added to the context, and the desktop map each station's sum. */
   contextCost: boolean
+  /** Keeps what each call carried, in memory for the session, so a pressed row opens it in a pane of its own. */
+  rowDetails: boolean
   /** What the ring and its percentage measure the context against: the model's whole window, or the auto-compact window where it is smaller. */
   contextWindow: 'model' | 'compaction'
   theme: 'auto' | 'dark' | 'light'
@@ -129,6 +131,7 @@ export function setupFrom(options: Readonly<Record<string, unknown>> = {}): Setu
     openAtStart: flag(options.openAtStart, true),
     subagentNames: flag(options.subagentNames, false),
     contextCost: flag(options.contextCost, false),
+    rowDetails: flag(options.rowDetails, false),
     contextWindow: options.contextWindow === 'compaction' ? 'compaction' : 'model',
     theme: options.theme === 'dark' || options.theme === 'light' ? options.theme : 'auto',
     background: options.background === 'transparent' ? 'transparent' : 'solid',

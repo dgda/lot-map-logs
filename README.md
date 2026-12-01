@@ -4,6 +4,30 @@
 
 It runs on your machine and sends nothing anywhere. Local does not mean blind: like any mod that follows tool calls it is handed each call whole, and it takes names from that and nothing else. [What it reads and keeps](PRIVACY.md), and [the checks that hold it to that](PRINCIPLES.md).
 
+## This fork: lot-map-logs
+
+A fork of [alexeyw/lot-map](https://github.com/alexeyw/lot-map) 0.13.1. Everything above and below is upstream's and still holds; this fork adds:
+
+- **Progress for every call.** Each kind of call learns its usual time (the median of its last five runs): a shell command by its program and subcommand, a tool by its name, a subagent by its type, a model step, a whole answer. A row ends in a slim ribbon: gold while it runs, amber past its usual time, green when done (a deeper green for what it took past its usual), red and cut where it failed, with the exit code, grey where it was stopped.
+- **A footer.** A large figure and a wide ribbon for what runs now, and for a few seconds after a shell command ends, how it went. Past 999 % the figure says how many times the usual a run has taken (`×12.4`, `×1.2k`).
+- **The whole session's rows.** With `logRows: "fill"` the map pane lists every row and pages it with `▲ newer` / `▼ older`. A second pane, **Work log** (`/lot-map-log`, or its button), holds every row alone and scrolls with the wheel.
+- **Row details.** With `rowDetails: true` a pressed row opens a card with what the call carried, its times and its usual time: floating over the map (with `View more ↗` into the Work log for what does not fit), or in the Work log, whole. Prompts and responses render as markdown. This holds content in memory for the session; see [PRIVACY.md](PRIVACY.md).
+
+Install it in place of upstream (turn upstream off first, as the two draw the same pane):
+
+```sh
+claude plugin marketplace add dgda/lot-map-logs
+claude plugin install lot-map-logs@lot-map-logs
+```
+
+Suggested options, in `~/.claude/settings.json`:
+
+```json
+"pluginConfigs": { "lot-map-logs@lot-map-logs": { "options": { "logRows": "fill", "rowDetails": true } } }
+```
+
+The changes are listed in the [changelog](CHANGELOG.md), under `0.13.1-progress.*`.
+
 ![The map during a work session](docs/demo.gif)
 
 *A made-up session replayed through the mod's own drawing code. [Video (MP4)](docs/demo.mp4). Or [play it in your browser](https://alexeyw.github.io/lot-map/), where the page runs the same code and shows what each call hands the mod and what the mod keeps.*
