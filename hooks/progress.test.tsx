@@ -281,7 +281,7 @@ test('a tool, a subagent and a whole answer keep their durations as a command do
   expect(clock.kept.get('shellDurations')).toEqual({ 'tool:Read': [2_000], turn: [30_000] })
 })
 
-test('with rowDetails a row pressed under the map opens its card in a pane of its own that Escape closes; in the log pane it takes the list\'s place; a message shows its response', { options: { rowDetails: true, logRows: 'fill' } }, async ($, on) => {
+test('with rowDetails a row pressed under the map opens its card in a pane of its own that Escape closes, from under the map or from the log pane; a message shows its response', { options: { rowDetails: true, logRows: 'fill' } }, async ($, on) => {
   engine(on)
   const opened: { id?: string; focus?: boolean; closeOnEscape?: boolean; title?: string }[] = []
   on('ui.open', (_, e) => (opened.push(e as never), { value: { isPlaced: true } }) as never)
@@ -324,28 +324,28 @@ test('with rowDetails a row pressed under the map opens its card in a pane of it
   detail = await $.ui.mount(DETAIL)
   expect(await detail.find({ type: 'Text', text: /make demo/ })).toBeUndefined()
   await detail.unmount()
-  // In the log pane a pressed row's card takes the list's place, drawn whole; no pane is opened for it.
-  const before = opened.length
+  // A row pressed in the log pane opens the same pane; the log keeps its list.
   log = await $.ui.mount({ ...LOG, surface: 'desktop' })
   const there = (await log.findAll({ type: 'Button' })).find(b => b.key?.startsWith('detail-') && b.text.includes('Run the demo'))
   await log.press({ key: there?.key ?? '' })
   await log.unmount()
-  expect(opened.length).toBe(before)
+  expect(opened.at(-1)).toMatchObject({ id: 'lot-map-detail', focus: true, closeOnEscape: true })
   log = await $.ui.mount({ ...LOG, surface: 'desktop' })
-  expect((await log.findAll({ type: 'Box' })).some(b => b.key === 'detail-card')).toBe(true)
-  await log.press({ key: 'detail-close' })
-  await log.unmount()
-  // Back to the list; the person's message opens its prompt and the response it got, as markdown.
-  log = await $.ui.mount({ ...LOG, surface: 'desktop' })
+  expect((await log.findAll({ type: 'Box' })).some(b => b.key === 'detail-card')).toBe(false)
+  expect((await log.findAll({ type: 'Text', text: /^[·●✕◆] / })).length).toBeGreaterThanOrEqual(3)
+  detail = await $.ui.mount(DETAIL)
+  expect(await detail.find({ type: 'Text', text: /make demo/ })).toBeDefined()
+  await detail.unmount()
+  // The person's message opens its prompt and the response it got, as markdown.
   const message = (await log.findAll({ type: 'Button' })).find(b => b.key?.startsWith('detail-') && /new message/.test(b.text))
   expect(message).toBeDefined()
   await log.press({ key: message?.key ?? '' })
   await log.unmount()
-  log = await $.ui.mount({ ...LOG, surface: 'desktop' })
-  expect(await log.find({ type: 'Text', text: /^Prompt$/ })).toBeDefined()
-  expect(await log.find({ type: 'Markdown', text: /^run the demo please$/ })).toBeDefined()
-  expect(await log.find({ type: 'Markdown', text: /^The demo \*\*ran\*\*\.$/ })).toBeDefined()
-  await log.unmount()
+  detail = await $.ui.mount(DETAIL)
+  expect(await detail.find({ type: 'Text', text: /^Prompt$/ })).toBeDefined()
+  expect(await detail.find({ type: 'Markdown', text: /^run the demo please$/ })).toBeDefined()
+  expect(await detail.find({ type: 'Markdown', text: /^The demo \*\*ran\*\*\.$/ })).toBeDefined()
+  await detail.unmount()
 })
 
 test('a long card in its own pane is drawn whole, for the pane to scroll', { options: { rowDetails: true, logRows: 'fill' } }, async ($, on) => {
@@ -393,34 +393,33 @@ test('a line of JSON reads as runs: keys, strings, numbers, literals, null and t
 
 test('with rowDetails a call\'s JSON input and output are laid out and drawn in colour; plain output stays plain', { options: { rowDetails: true, logRows: 'fill' } }, async ($, on) => {
   engine(on)
+  on('ui.open', () => ({ value: { isPlaced: true } }) as never)
   on('tool.call', (_, e) => ({ result: {}, text: (e as { tool: string }).tool === 'WebFetch' ? '{"status":200,"items":[{"id":7,"done":true}]}' : 'plain words' }) as never)
   await $.tool.call({ tool: 'WebFetch', url: 'https://example.com/api', prompt: 'Read it' } as never)
   await $.tool.call({ tool: 'Bash', command: 'echo plain', description: 'Say plain words' } as never)
   const LOG = { ...PANE, requestId: 'lot-map-log', surface: 'desktop' } as const
+  const DETAIL = { ...PANE, requestId: 'lot-map-detail', surface: 'desktop' } as const
   let log = await $.ui.mount(LOG)
   const fetched = (await log.findAll({ type: 'Button' })).find(b => b.key?.startsWith('detail-') && /example\.com|WebFetch|Fetch/.test(b.text))
   expect(fetched).toBeDefined()
   await log.press({ key: fetched?.key ?? '' })
-  await log.unmount()
-  log = await $.ui.mount(LOG)
+  let card = await $.ui.mount(DETAIL)
   // Input, laid out a key a line, the key blue and the value green.
-  expect(await log.find({ type: 'Text', text: /^ {2}"url": "https:\/\/example\.com\/api",$/ })).toBeDefined()
-  const key = (await log.findAll({ type: 'Text', text: /^"url"$/ }))[0]
+  expect(await card.find({ type: 'Text', text: /^ {2}"url": "https:\/\/example\.com\/api",$/ })).toBeDefined()
+  const key = (await card.findAll({ type: 'Text', text: /^"url"$/ }))[0]
   expect(key?.props).toMatchObject({ color: 'suggestion' })
-  expect((await log.findAll({ type: 'Text', text: /^"https:\/\/example\.com\/api"$/ }))[0]?.props).toMatchObject({ color: 'success' })
+  expect((await card.findAll({ type: 'Text', text: /^"https:\/\/example\.com\/api"$/ }))[0]?.props).toMatchObject({ color: 'success' })
   // Output, from one compact line to its nesting.
-  expect(await log.find({ type: 'Text', text: /^ {2}"status": 200,$/ })).toBeDefined()
-  expect(await log.find({ type: 'Text', text: /^ {6}"done": true$/ })).toBeDefined()
-  expect((await log.findAll({ type: 'Text', text: /^200$/ }))[0]?.props).toMatchObject({ color: 'claude' })
-  expect((await log.findAll({ type: 'Text', text: /^true$/ }))[0]?.props).toMatchObject({ color: 'merged' })
-  await log.press({ key: 'detail-close' })
-  await log.unmount()
-  log = await $.ui.mount(LOG)
+  expect(await card.find({ type: 'Text', text: /^ {2}"status": 200,$/ })).toBeDefined()
+  expect(await card.find({ type: 'Text', text: /^ {6}"done": true$/ })).toBeDefined()
+  expect((await card.findAll({ type: 'Text', text: /^200$/ }))[0]?.props).toMatchObject({ color: 'claude' })
+  expect((await card.findAll({ type: 'Text', text: /^true$/ }))[0]?.props).toMatchObject({ color: 'merged' })
+  await card.unmount()
   const plain = (await log.findAll({ type: 'Button' })).find(b => b.key?.startsWith('detail-') && b.text.includes('Say plain words'))
   await log.press({ key: plain?.key ?? '' })
   await log.unmount()
-  log = await $.ui.mount(LOG)
-  expect((await log.findAll({ type: 'Text', text: /^plain words$/ }))[0]?.props.color).toBeUndefined()
-  await log.unmount()
+  card = await $.ui.mount(DETAIL)
+  expect((await card.findAll({ type: 'Text', text: /^plain words$/ }))[0]?.props.color).toBeUndefined()
+  await card.unmount()
 })
 

@@ -38,8 +38,7 @@ That is what the second pane is for. **Work log** holds every row and nothing el
 
 With `rowDetails` on, pressing a row opens a card: the row, when it started and ended on your machine's clock, how long it took against its usual time, its exit code, and what the call carried: a tool's input and output, your prompt and the response it got, a model step's words. Prompts and responses render as markdown. JSON in a call's input or output is laid out and coloured as `jq` does, with JSON inside its strings opened too.
 
-- A row pressed under the map opens its card in a pane of its own, drawn whole, which Escape closes. Escape reaches it once it has the keyboard: at once when the prompt had it, else after a click in the card.
-- In the Work log the card takes the list's place, drawn whole, and the pane scrolls it.
+- A row pressed, under the map or in the Work log, opens its card in a pane of its own, drawn whole, which Escape closes. Escape reaches it once it has the keyboard: at once when the prompt had it, else after a click in the card.
 
 This is content, which upstream lot-map never holds. It stays in the mod's memory for the session alone: never written to disk, the newest 400 calls, each part cut at 20,000 characters. See [PRIVACY.md](PRIVACY.md).
 

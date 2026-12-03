@@ -47,38 +47,25 @@ export const scrolledTo = (offset: number, by: number, last: number): number => 
 export const LOG_PANE = 'lot-map-log'
 
 /**
- * The third pane: the card of a row pressed under the map, opened as a pane of its own so Escape closes it, the
- * desktop app's own close for a pane opened with `closeOnEscape`. A card inside a pane hears no Escape there.
+ * The third pane: the card of a pressed row, under the map or in the log pane, opened as a pane of its own so Escape
+ * closes it, the desktop app's own close for a pane opened with `closeOnEscape`. A card inside a pane hears no Escape.
  */
 export const DETAIL_PANE = 'lot-map-detail'
 
 /** Which pane is drawn: the map with its short list and its foot, the whole log, or a pressed row's card. */
 export type PaneMode = 'map' | 'log' | 'detail'
 
-/**
- * The card a pressed row opens: which row, and where: its own pane for a row under the map, the list's place for a
- * row of the log pane. Lost at a reload, as the details themselves are.
- */
-export const detailCard = { shown: undefined as string | undefined, pane: 'map' as PaneMode, offset: 0, last: 0 }
-
-/** Shows the card of the row `id` in `pane`: the card's own pane, or the log pane in the list's place. */
-export function openDetail($: EngineInterface, id: string, pane: PaneMode): void {
-  detailCard.shown = id
-  detailCard.pane = pane
-  detailCard.offset = 0
-  $.ui.invalidate('ui.render')
-}
-
+/** The row whose card the card's pane shows. Lost at a reload, as the details themselves are. */
+export const detailCard = { shown: undefined as string | undefined }
 
 /** Opens the log pane, or brings it forward. */
 export async function openLog($: EngineInterface, title: string): Promise<void> {
   await $.ui.open({ id: LOG_PANE, title, focus: true })
 }
 
-/** Closes the card, back to the list as it was. */
-export function closeDetail($: EngineInterface): void {
+/** Forgets the card, so its pane, still drawn, shows none. */
+function closeDetail($: EngineInterface): void {
   detailCard.shown = undefined
-  detailCard.offset = 0
   $.ui.invalidate('ui.render')
 }
 
@@ -95,7 +82,8 @@ const DETAIL_TITLE = 48
  * only when nothing else holds them; otherwise a click in the card gives them, and Escape closes it from then on.
  */
 export async function openDetailPane($: EngineInterface, id: string, title: string): Promise<void> {
-  openDetail($, id, 'detail')
+  detailCard.shown = id
+  $.ui.invalidate('ui.render')
   await $.ui.open({ id: DETAIL_PANE, title, focus: true, closeOnEscape: true })
 }
 
@@ -107,7 +95,7 @@ export async function closeDetailPane($: EngineInterface): Promise<void> {
 
 /** The card's pane closed by the person, Escape or its own close: the card is forgotten with it. */
 export function forgetDetailPane($: EngineInterface): void {
-  if (detailCard.pane === 'detail' && detailCard.shown !== undefined) closeDetail($)
+  if (detailCard.shown !== undefined) closeDetail($)
 }
 
 /**
@@ -210,7 +198,7 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
     // right, so a long label neither wraps nor pushes the time about. A long one can be opened, one at a time.
     const isLong = entry.label.length > LONG_LABEL
     const isOpen = isLong && state.open === entry.id
-    // On hover the row lights. Pressed, with `rowDetails`, it opens what its call carried, and when it ran.
+    // On hover the row lights. Pressed, with `rowDetails`, it opens the card's pane: what its call carried, and when it ran.
     const words = (
       <Text mono size={size} color={color} dimColor={isDim} wrap={isOpen ? 'wrap' : 'truncate-end'}>
         {line}
@@ -224,7 +212,7 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
             <Button
               key={`detail-${entry.id}`}
               plain
-              onPress={() => (mode === 'log' ? openDetail($, entry.id, 'log') : void quietly(() => openDetailPane($, entry.id, detailTitle(t.stations[entry.station], entry.label))))}
+              onPress={() => void quietly(() => openDetailPane($, entry.id, detailTitle(t.stations[entry.station], entry.label)))}
             >
               {words}
             </Button>
@@ -265,16 +253,14 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
       </Box>
     )
   }
-  // The log pane: every row of the session, newest first, each on its own, as tall as they make it, so the pane
-  // scrolls them as it scrolls anything; or the card of a row pressed in it.
   // The card's own pane: the pressed row's card, drawn whole, the pane scrolling it.
   if (mode === 'detail') {
-    const shown = detailCard.pane === 'detail' && detailCard.shown !== undefined ? state.entries.find(x => x.id === detailCard.shown) : undefined
+    const shown = detailCard.shown === undefined ? undefined : state.entries.find(x => x.id === detailCard.shown)
     return shown !== undefined ? drawDetail($, e, shown, setup, () => void quietly(() => closeDetailPane($))) : <Text dimColor>{t.progress.noDetail}</Text>
   }
+  // The log pane: every row of the session, newest first, each on its own, as tall as they make it, so the pane
+  // scrolls them as it scrolls anything.
   if (mode === 'log') {
-    const pressedHere = detailCard.pane === 'log' && detailCard.shown !== undefined ? state.entries.find(x => x.id === detailCard.shown) : undefined
-    if (pressedHere !== undefined) return drawDetail($, e, pressedHere, setup, () => closeDetail($))
     const all = foldRows(state.entries, state.entries.length, setup.subagentNames, false)
     return <Box flexDirection="column">{all.length > 0 ? all.map(drawRow) : [<Text dimColor>{t.nothingYet}</Text>]}</Box>
   }
