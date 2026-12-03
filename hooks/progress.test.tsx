@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { prettyJson } from './details'
-import { detailCard, escapeDetail, jsonSpans, openDetail, scrolledTo } from './pane'
+import { jsonSpans, scrolledTo } from './pane'
 import { barOf, clockOf, exitCodeOf, outcomeOf, progressText, shellKey, stampOf, toolKey } from './progress'
 import { figureOf, footSilk } from './silk'
 import { stringsFor } from './text'
@@ -281,10 +281,10 @@ test('a tool, a subagent and a whole answer keep their durations as a command do
   expect(clock.kept.get('shellDurations')).toEqual({ 'tool:Read': [2_000], turn: [30_000] })
 })
 
-test('with rowDetails a pressed row floats its card over the map pane, or takes the list\'s place in the log pane; a message shows its response', { options: { rowDetails: true, logRows: 'fill' } }, async ($, on) => {
+test('with rowDetails a row pressed under the map opens its card in a pane of its own that Escape closes; in the log pane it takes the list\'s place; a message shows its response', { options: { rowDetails: true, logRows: 'fill' } }, async ($, on) => {
   engine(on)
-  const opened: unknown[] = []
-  on('ui.open', (_, e) => (opened.push(e), { value: { isPlaced: true } }) as never)
+  const opened: { id?: string; focus?: boolean; closeOnEscape?: boolean; title?: string }[] = []
+  on('ui.open', (_, e) => (opened.push(e as never), { value: { isPlaced: true } }) as never)
   on('tool.call', () => ({ result: {}, text: 'tick 1/2\ntick 2/2' }) as never)
   on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
   on('turn.complete', () => ({ text: '' }))
@@ -292,39 +292,47 @@ test('with rowDetails a pressed row floats its card over the map pane, or takes 
   await $.tool.call({ tool: 'Bash', command: 'make demo', description: 'Run the demo' } as never)
   await $.turn.complete({ answer: 'The demo **ran**.', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
   const LOG = { ...PANE, requestId: 'lot-map-log' } as const
+  const DETAIL = { ...PANE, requestId: 'lot-map-detail', surface: 'desktop' } as const
   // The log pane lists every row, as tall as they make it: no height of its own, nothing cut.
   let log = await $.ui.mount({ ...LOG, surface: 'desktop' })
   expect((await log.findAll({ type: 'Box' })).some(b => b.props.height !== undefined || b.props.overflow === 'hidden')).toBe(false)
   expect((await log.findAll({ type: 'Text', text: /^[·●✕◆] / })).length).toBeGreaterThanOrEqual(3)
   await log.unmount()
-  // A row pressed in the map's pane opens its card there, floating over the map and the list; no pane is opened.
+  // A row pressed under the map opens the card's own pane, asking for the keys and to close on Escape, named for the
+  // row; the map's pane keeps its map and list, with nothing over them.
   const FILL = { ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 60 } } } as const
   let ui = await $.ui.mount({ ...FILL, surface: 'desktop' })
   const call = (await ui.findAll({ type: 'Button' })).find(b => b.key?.startsWith('detail-') && b.text.includes('Run the demo'))
   expect(call).toBeDefined()
   await ui.press({ key: call?.key ?? '' })
   await ui.unmount()
+  expect(opened.at(-1)).toMatchObject({ id: 'lot-map-detail', focus: true, closeOnEscape: true })
+  expect(opened.at(-1)?.title).toMatch(/^Shell: Run the demo/)
   ui = await $.ui.mount({ ...FILL, surface: 'desktop' })
-  expect(JSON.stringify(opened)).not.toContain('lot-map-log')
-  const float = (await ui.findAll({ type: 'Box' })).find(b => b.key === 'detail-float')
-  expect(float?.props).toMatchObject({ position: 'absolute', top: 1, bottom: 1, left: 1, right: 1 })
-  expect(await ui.find({ type: 'Text', text: /make demo/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^tick 2\/2$/ })).toBeDefined()
-  // The list is still there under it.
+  expect((await ui.findAll({ type: 'Box' })).some(b => b.key === 'detail-float' || b.key === 'detail-card')).toBe(false)
   expect((await ui.findAll({ type: 'Text', text: /^[·●✕◆] / })).length).toBeGreaterThanOrEqual(3)
-  await ui.press({ key: 'detail-close' })
   await ui.unmount()
-  ui = await $.ui.mount({ ...FILL, surface: 'desktop' })
-  expect((await ui.findAll({ type: 'Box' })).some(b => b.key === 'detail-float')).toBe(false)
-  await ui.unmount()
-  // In the log pane a pressed row's card takes the list's place, drawn whole.
+  let detail = await $.ui.mount(DETAIL)
+  expect(await detail.find({ type: 'Text', text: /make demo/ })).toBeDefined()
+  expect(await detail.find({ type: 'Text', text: /^tick 2\/2$/ })).toBeDefined()
+  await detail.unmount()
+  // Its own Close closes the pane and forgets the card. (Escape is the app's close of a pane opened with
+  // closeOnEscape, which the harness cannot press; the ui.close hook forgets the card then.)
+  detail = await $.ui.mount(DETAIL)
+  await detail.press({ key: 'detail-close' })
+  await detail.unmount()
+  detail = await $.ui.mount(DETAIL)
+  expect(await detail.find({ type: 'Text', text: /make demo/ })).toBeUndefined()
+  await detail.unmount()
+  // In the log pane a pressed row's card takes the list's place, drawn whole; no pane is opened for it.
+  const before = opened.length
   log = await $.ui.mount({ ...LOG, surface: 'desktop' })
   const there = (await log.findAll({ type: 'Button' })).find(b => b.key?.startsWith('detail-') && b.text.includes('Run the demo'))
   await log.press({ key: there?.key ?? '' })
   await log.unmount()
+  expect(opened.length).toBe(before)
   log = await $.ui.mount({ ...LOG, surface: 'desktop' })
   expect((await log.findAll({ type: 'Box' })).some(b => b.key === 'detail-card')).toBe(true)
-  expect((await log.findAll({ type: 'Box' })).some(b => b.key === 'detail-float')).toBe(false)
   await log.press({ key: 'detail-close' })
   await log.unmount()
   // Back to the list; the person's message opens its prompt and the response it got, as markdown.
@@ -340,50 +348,22 @@ test('with rowDetails a pressed row floats its card over the map pane, or takes 
   await log.unmount()
 })
 
-test('a floating card shows what fits, then … and View more, which opens the whole card in the log pane', { options: { rowDetails: true, logRows: 'fill' } }, async ($, on) => {
+test('a long card in its own pane is drawn whole, for the pane to scroll', { options: { rowDetails: true, logRows: 'fill' } }, async ($, on) => {
   engine(on)
-  const opened: unknown[] = []
-  on('ui.open', (_, e) => (opened.push(e), { value: { isPlaced: true } }) as never)
+  on('ui.open', () => ({ value: { isPlaced: true } }) as never)
   const long = Array.from({ length: 300 }, (_, i) => `line ${i + 1} of 300`).join('\n')
   on('tool.call', () => ({ result: {}, text: long }) as never)
   await $.tool.call({ tool: 'Bash', command: 'seq 1 300', description: 'Print three hundred lines' } as never)
   const FILL = { ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 40 } } } as const
-  let ui = await $.ui.mount({ ...FILL, surface: 'desktop' })
+  const ui = await $.ui.mount({ ...FILL, surface: 'desktop' })
   const row = (await ui.findAll({ type: 'Button' })).find(b => b.key?.startsWith('detail-') && b.text.includes('three hundred'))
   await ui.press({ key: row?.key ?? '' })
   await ui.unmount()
-  ui = await $.ui.mount({ ...FILL, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: /^line 1 of 300$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Text', text: /^line 300 of 300$/ })).toBeUndefined()
-  expect(await ui.find({ type: 'Text', text: /^…$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Button', text: /View more/ })).toBeDefined()
-  expect(await ui.find({ type: 'Button', text: /▼/ })).toBeUndefined()
-  await ui.press({ key: 'detail-view-more' })
-  expect(JSON.stringify(opened)).toContain('lot-map-log')
-  await ui.unmount()
-  // The map's pane is back to its map; the log pane holds the whole card.
-  ui = await $.ui.mount({ ...FILL, surface: 'desktop' })
-  expect((await ui.findAll({ type: 'Box' })).some(b => b.key === 'detail-float')).toBe(false)
-  await ui.unmount()
-  const log = await $.ui.mount({ ...PANE, requestId: 'lot-map-log', surface: 'desktop' })
-  expect(await log.find({ type: 'Text', text: /^line 300 of 300$/ })).toBeDefined()
-  expect(await log.find({ type: 'Button', text: /View more/ })).toBeUndefined()
-  await log.unmount()
-})
-
-test('a short floating card shows all of it, with no ellipsis', { options: { rowDetails: true, logRows: 'fill' } }, async ($, on) => {
-  engine(on)
-  on('tool.call', () => ({ result: {}, text: 'one line' }) as never)
-  await $.tool.call({ tool: 'Bash', command: 'echo hi', description: 'Say hi' } as never)
-  const FILL = { ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 40 } } } as const
-  let ui = await $.ui.mount({ ...FILL, surface: 'desktop' })
-  const row = (await ui.findAll({ type: 'Button' })).find(b => b.key?.startsWith('detail-') && b.text.includes('Say hi'))
-  await ui.press({ key: row?.key ?? '' })
-  await ui.unmount()
-  ui = await $.ui.mount({ ...FILL, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: /^one line$/ })).toBeDefined()
-  expect(await ui.find({ type: 'Button', text: /View more/ })).toBeUndefined()
-  await ui.unmount()
+  const detail = await $.ui.mount({ ...PANE, requestId: 'lot-map-detail', surface: 'desktop' })
+  expect(await detail.find({ type: 'Text', text: /^line 1 of 300$/ })).toBeDefined()
+  expect(await detail.find({ type: 'Text', text: /^line 300 of 300$/ })).toBeDefined()
+  expect((await detail.findAll({ type: 'Box' })).some(b => b.props.overflow === 'hidden' || b.props.height !== undefined)).toBe(false)
+  await detail.unmount()
 })
 
 test('JSON a call carried is laid out as jq lays it out, with JSON inside its strings opened; anything else is left as it is', () => {
@@ -444,20 +424,3 @@ test('with rowDetails a call\'s JSON input and output are laid out and drawn in 
   await log.unmount()
 })
 
-test('Escape closes the card open in the pane it was pressed in, and only there; with no card it lets the key go on', () => {
-  // The harness raises no ui.key, so this holds the hook's decision: the card's state as the module keeps it, with a
-  // stand-in for the one call it makes, the redraw.
-  const $ = { ui: { invalidate: () => undefined } } as never
-  expect(escapeDetail($, 'lot-map')).toBe(false)
-  expect(escapeDetail($, 'lot-map-log')).toBe(false)
-  openDetail($, 'row-1', 'map')
-  expect(escapeDetail($, 'lot-map-log')).toBe(false)
-  expect(detailCard.shown).toBe('row-1')
-  expect(escapeDetail($, 'lot-map')).toBe(true)
-  expect(detailCard.shown).toBeUndefined()
-  expect(escapeDetail($, 'lot-map')).toBe(false)
-  openDetail($, 'row-2', 'log')
-  expect(escapeDetail($, 'lot-map')).toBe(false)
-  expect(escapeDetail($, 'lot-map-log')).toBe(true)
-  expect(detailCard.shown).toBeUndefined()
-})

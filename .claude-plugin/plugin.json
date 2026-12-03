@@ -1,6 +1,6 @@
 {
   "name": "lot-map-logs",
-  "version": "0.14.2-logs.3",
+  "version": "0.14.2-logs.4",
   "description": "A fork of lot-map: the live map beside the chat, with progress for every call, a scrolling work log and a card of what each call carried",
   "author": {
     "name": "dgda, from lot-map by Aleksei Volodin",

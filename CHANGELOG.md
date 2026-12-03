@@ -2,6 +2,11 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.14.2-logs.4 (2026-12-03)
+
+- A row pressed under the map opens its card in a pane of its own, opened with `closeOnEscape`, so Escape closes it in the desktop app: a card drawn inside a pane hears no Escape there. The card is drawn whole and its pane scrolls it; the floating card, its `…` and `View more ↗` are gone. The Work log keeps its card in the list's place.
+- The `ui.key` hook of 0.14.2-logs.3 is gone: the desktop app never raises it. The fork loads on Claude Code before 2.1.334 again.
+
 ## 0.14.2-logs.3 (2026-12-03)
 
 - Escape closes a row's card: the one floating over the map, in the map's pane, and the one in the Work log, in that pane. A row pressed gives its pane the keys, so the first Escape after it closes the card. With no card open Escape does as it did, handing the keys back to the prompt. Needs Claude Code 2.1.334 or later, the first this fork found with the `ui.key` event; an older Claude Code does not load the mod.

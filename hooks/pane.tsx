@@ -46,19 +46,22 @@ export const scrolledTo = (offset: number, by: number, last: number): number => 
 /** The second pane: every row of the session, alone, so the pane's own scrolling is the list's. */
 export const LOG_PANE = 'lot-map-log'
 
-/** Which of the two panes is drawn: the map with its short list and its foot, or the whole log. */
-export type PaneMode = 'map' | 'log'
+/**
+ * The third pane: the card of a row pressed under the map, opened as a pane of its own so Escape closes it, the
+ * desktop app's own close for a pane opened with `closeOnEscape`. A card inside a pane hears no Escape there.
+ */
+export const DETAIL_PANE = 'lot-map-detail'
+
+/** Which pane is drawn: the map with its short list and its foot, the whole log, or a pressed row's card. */
+export type PaneMode = 'map' | 'log' | 'detail'
 
 /**
- * The card a pressed row opens in place of the list: which row, in which pane, and how far its lines are paged in the
- * map's pane (the log pane scrolls the card as it scrolls anything). Lost at a reload, as the details themselves are.
+ * The card a pressed row opens: which row, and where: its own pane for a row under the map, the list's place for a
+ * row of the log pane. Lost at a reload, as the details themselves are.
  */
 export const detailCard = { shown: undefined as string | undefined, pane: 'map' as PaneMode, offset: 0, last: 0 }
 
-/**
- * Opens the card on the row `id` where it was pressed: over the map's pane, floating, paged by its buttons; or in the
- * log pane in the list's place, drawn whole, the pane scrolling it.
- */
+/** Shows the card of the row `id` in `pane`: the card's own pane, or the log pane in the list's place. */
 export function openDetail($: EngineInterface, id: string, pane: PaneMode): void {
   detailCard.shown = id
   detailCard.pane = pane
@@ -79,15 +82,32 @@ export function closeDetail($: EngineInterface): void {
   $.ui.invalidate('ui.render')
 }
 
+/** The card pane's title: the row's station and words, cut short enough for a tab. */
+export function detailTitle(station: string, label: string): string {
+  const title = `${station}: ${label}`
+  return title.length <= DETAIL_TITLE ? title : `${title.slice(0, DETAIL_TITLE - 1)}…`
+}
+
+const DETAIL_TITLE = 48
+
 /**
- * Escape pressed in one of the panes: closes the card open in that pane and says it did, so the key is taken; with no
- * card open there it does nothing, and Escape goes on to hand the keys back as it always has.
+ * Opens the card of the row `id` in its own pane, asking for the keys so Escape closes it at once. The app gives them
+ * only when nothing else holds them; otherwise a click in the card gives them, and Escape closes it from then on.
  */
-export function escapeDetail($: EngineInterface, requestId: string): boolean {
-  const pane: PaneMode = requestId === LOG_PANE ? 'log' : 'map'
-  if (detailCard.shown === undefined || detailCard.pane !== pane) return false
+export async function openDetailPane($: EngineInterface, id: string, title: string): Promise<void> {
+  openDetail($, id, 'detail')
+  await $.ui.open({ id: DETAIL_PANE, title, focus: true, closeOnEscape: true })
+}
+
+/** Closes the card's pane from its own Close, as Escape does. */
+export async function closeDetailPane($: EngineInterface): Promise<void> {
   closeDetail($)
-  return true
+  await $.ui.close({ id: DETAIL_PANE })
+}
+
+/** The card's pane closed by the person, Escape or its own close: the card is forgotten with it. */
+export function forgetDetailPane($: EngineInterface): void {
+  if (detailCard.pane === 'detail' && detailCard.shown !== undefined) closeDetail($)
 }
 
 /**
@@ -201,7 +221,11 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
       <Box flexDirection="row" gap={1} alignItems="flex-start" {...(hasHover ? { key: `row-${entry.id}`, hover: { backgroundColor: HOVER_LIGHT } } : {})}>
         <Box flexGrow={1} flexShrink={1} minWidth={0}>
           {canOpen ? (
-            <Button key={`detail-${entry.id}`} plain onPress={() => openDetail($, entry.id, mode)}>
+            <Button
+              key={`detail-${entry.id}`}
+              plain
+              onPress={() => (mode === 'log' ? openDetail($, entry.id, 'log') : void quietly(() => openDetailPane($, entry.id, detailTitle(t.stations[entry.station], entry.label))))}
+            >
               {words}
             </Button>
           ) : (
@@ -243,9 +267,14 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
   }
   // The log pane: every row of the session, newest first, each on its own, as tall as they make it, so the pane
   // scrolls them as it scrolls anything; or the card of a row pressed in it.
+  // The card's own pane: the pressed row's card, drawn whole, the pane scrolling it.
+  if (mode === 'detail') {
+    const shown = detailCard.pane === 'detail' && detailCard.shown !== undefined ? state.entries.find(x => x.id === detailCard.shown) : undefined
+    return shown !== undefined ? drawDetail($, e, shown, setup, () => void quietly(() => closeDetailPane($))) : <Text dimColor>{t.progress.noDetail}</Text>
+  }
   if (mode === 'log') {
     const pressedHere = detailCard.pane === 'log' && detailCard.shown !== undefined ? state.entries.find(x => x.id === detailCard.shown) : undefined
-    if (pressedHere !== undefined) return drawDetail($, e, pressedHere, setup, true)
+    if (pressedHere !== undefined) return drawDetail($, e, pressedHere, setup, () => closeDetail($))
     const all = foldRows(state.entries, state.entries.length, setup.subagentNames, false)
     return <Box flexDirection="column">{all.length > 0 ? all.map(drawRow) : [<Text dimColor>{t.nothingYet}</Text>]}</Box>
   }
@@ -370,13 +399,6 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
   const isEditor = e.surface === 'vscode'
   const zoom = isEditor ? state.zoom : undefined
   const map = <Svg source={drawMap(state, now, setup)} alt={`${t.title}. ${describeNow(state, t)}`} {...(zoom !== undefined ? { width: zoom, height: Math.round(zoom * MAP_ASPECT) } : {})} />
-  // A pressed row's card takes the list's place until it is closed; its row gone from the board, it closes itself.
-  const pressed = detailCard.shown === undefined || detailCard.pane !== 'map' ? undefined : state.entries.find(x => x.id === detailCard.shown)
-  if (detailCard.shown !== undefined && detailCard.pane === 'map' && pressed === undefined) detailCard.shown = undefined
-  // The floating card's room, in cells: the pane less its inset, the card's border and padding, its title, its
-  // times, the gap under them and its last line. A guess, as a row's height at each text size is not known.
-  const room = { rows: Math.max(3, Math.floor(bodyRows) - 9), columns: Math.max(10, e.props.bodyColumns - 6) }
-  const card = pressed === undefined ? undefined : drawDetail($, e, pressed, setup, false, room)
   if (!isEditor) {
     if (isFill) {
       // Every row, newest first, in a box the surface cuts at its bottom; the wheel moves the list, not the pane, so
@@ -413,14 +435,6 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
             {every.length > 0 ? every.slice(offset).map(drawRow) : feed}
           </Box>
           {footer}
-          {card === undefined
-            ? []
-            : [
-                // The card floats over the map and the list, painted last so it lies on top of them.
-                <Box key="detail-float" position="absolute" top={1} bottom={1} left={1} right={1} flexDirection="column" backgroundColor="inverseText">
-                  {card}
-                </Box>,
-              ]}
         </Box>
       )
     }
@@ -428,7 +442,7 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
       <Box flexDirection="column">
         {map}
         {current}
-        {card ?? feed}
+        {feed}
         {footer}
       </Box>
     )
@@ -447,7 +461,7 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
         <Button key="zoom-in" plain dimColor label={t.zoomIn} onPress={() => quietly(() => setView($, { zoom: zoomStep(zoom, 1) }))} />
         <Button key="hide" plain dimColor label={t.hideMap} onPress={() => quietly(() => setView($, { minimized: true }))} />
       </Box>
-      {card ?? feed}
+      {feed}
       {footer}
     </Box>
   )
@@ -492,8 +506,8 @@ export function jsonSpans(line: string): { text: string; tone?: JsonTone }[] {
   return spans
 }
 
-/** The card over the list: the pressed row, when it ran, and what its call carried, line by line from its offset. */
-function drawDetail($: EngineInterface, e: PaneInput, entry: Entry, setup: Setup, isWhole = false, room?: { rows: number; columns: number }): RenderElement {
+/** A pressed row's card, drawn whole: the row, when it ran, and what its call carried. */
+function drawDetail($: EngineInterface, e: PaneInput, entry: Entry, setup: Setup, onClose: () => void): RenderElement {
   const { t } = setup
   const { Box, Text, Button, Markdown } = $.ui.resolve(e)
   const detail = detailOf(entry.id)
@@ -521,51 +535,29 @@ function drawDetail($: EngineInterface, e: PaneInput, entry: Entry, setup: Setup
     part(isMessage ? t.progress.prompt : t.progress.input, detail.input, isMessage ? 'md' : detail.isInputJson === true ? 'json' : 'mono')
     part(isMessage ? t.progress.response : t.progress.output, detail.output, isWords ? 'md' : detail.isOutputJson === true ? 'json' : 'mono')
   }
-  // In the log pane the card is drawn whole and the pane scrolls it. Floating over the map it shows what fits its
-  // room, from the top: the lines up to the last that fits, counted as they wrap, then `…` and a button that opens the
-  // whole card in the log pane. A markdown part cut inside a fence is closed, so it still draws as code.
-  let shownLines = lines
-  let isCut = false
-  if (!isWhole && room !== undefined) {
-    let used = 0
-    let fits = 0
-    for (const l of lines) {
-      const rows = l.kind === 'head' ? 1 : Math.max(1, Math.ceil(l.text.length / room.columns)) + (l.kind === 'md' && /^\s*(#|\||```|~~~)/.test(l.text) ? 1 : 0)
-      if (used + rows > room.rows) break
-      used += rows
-      fits += 1
-    }
-    isCut = fits < lines.length
-    shownLines = lines.slice(0, fits)
-  }
-  // A run of markdown lines is drawn as one block.
+  // The card is drawn whole and its pane scrolls it. A run of markdown lines is drawn as one block.
   const blocks: Line[] = []
-  let fenced = false
-  for (const l of shownLines) {
-    if (l.kind === 'md' && /^\s*(```|~~~)/.test(l.text)) fenced = !fenced
-    if (l.kind !== 'md') fenced = false
+  for (const l of lines) {
     const prev = blocks[blocks.length - 1]
     if (l.kind === 'md' && prev?.kind === 'md') prev.text += `\n${l.text}`
     else blocks.push({ ...l })
   }
-  const last = blocks[blocks.length - 1]
-  if (isCut && fenced && last?.kind === 'md') last.text += '\n```'
   return (
-    <Box key="detail-card" flexDirection="column" borderStyle="round" borderColor="subtle" paddingX={1} {...(isWhole ? {} : { flexGrow: 1, minHeight: 0, overflow: 'hidden' as const })}>
+    <Box key="detail-card" flexDirection="column" borderStyle="round" borderColor="subtle" paddingX={1}>
       <Box flexDirection="row" gap={1} alignItems="flex-start" flexShrink={0}>
         <Box flexGrow={1} flexShrink={1} minWidth={0}>
           <Text mono bold wrap="truncate-end">
             {`${t.stations[entry.station]}: ${entry.label}`}
           </Text>
         </Box>
-        <Button key="detail-close" plain dimColor label={`✕ ${t.progress.close}`} onPress={() => closeDetail($)} />
+        <Button key="detail-close" plain dimColor label={`✕ ${t.progress.close}`} onPress={onClose} />
       </Box>
       <Box flexShrink={0}>
         <Text size="caption" dimColor wrap="wrap">
           {`${start.day} · ${start.time} – ${end} ${start.zone}${took}${usual}${code}${detail?.tool !== undefined ? ` · ${detail.tool}` : ''}`}
         </Text>
       </Box>
-      <Box flexDirection="column" marginTop={1} {...(isWhole ? {} : { flexGrow: 1, minHeight: 0, overflow: 'hidden' as const })}>
+      <Box flexDirection="column" marginTop={1}>
         {blocks.slice(0, 2000).map(l =>
           l.kind === 'head' ? (
             <Text size="caption" dimColor bold>
@@ -594,23 +586,6 @@ function drawDetail($: EngineInterface, e: PaneInput, entry: Entry, setup: Setup
           ),
         )}
       </Box>
-      {isCut
-        ? [
-            // What did not fit: a quiet ellipsis, and the way to the whole of it.
-            <Box key="detail-more" flexDirection="row" gap={1} alignItems="flex-start" flexShrink={0}>
-              <Box flexGrow={1} flexShrink={1} minWidth={0}>
-                <Text dimColor>…</Text>
-              </Box>
-              <Button key="detail-view-more" plain dimColor label={`${t.progress.viewMore} ↗`} onPress={() => void quietly(() => viewMore($, entry.id, t.progress.logTitle))} />
-            </Box>,
-          ]
-        : []}
     </Box>
   )
-}
-
-/** Moves the floating card to the log pane, drawn whole, and brings that pane forward. */
-async function viewMore($: EngineInterface, id: string, title: string): Promise<void> {
-  openDetail($, id, 'log')
-  await openLog($, title)
 }

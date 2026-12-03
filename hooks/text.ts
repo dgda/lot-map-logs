@@ -63,7 +63,6 @@ export type Strings = {
     pageOlder: string
     /** The log pane's title, and its command's description. */
     logTitle: string
-    viewMore: string
     logCommand: string
     /** The detail pane of a pressed row. */
     input: string
@@ -143,7 +142,6 @@ const en: Strings = {
     pageNewer: 'newer',
     pageOlder: 'older',
     logTitle: 'Work log',
-    viewMore: 'View more',
     logCommand: 'Open every row of the session in a pane that scrolls',
     input: 'Input',
     output: 'Output',
@@ -222,7 +220,6 @@ const ru: Strings = {
     pageNewer: 'новее',
     pageOlder: 'старее',
     logTitle: 'Журнал работы',
-    viewMore: 'Показать всё',
     logCommand: 'Открыть все строки сессии в прокручиваемой панели',
     input: 'Ввод',
     output: 'Вывод',
@@ -301,7 +298,6 @@ const es: Strings = {
     pageNewer: 'más nuevos',
     pageOlder: 'más antiguos',
     logTitle: 'Registro de trabajo',
-    viewMore: 'Ver más',
     logCommand: 'Abrir todas las filas de la sesión en un panel con desplazamiento',
     input: 'Entrada',
     output: 'Salida',
@@ -380,7 +376,6 @@ const fr: Strings = {
     pageNewer: 'plus récents',
     pageOlder: 'plus anciens',
     logTitle: 'Journal de travail',
-    viewMore: 'Voir plus',
     logCommand: 'Ouvrir toutes les lignes de la session dans un panneau défilant',
     input: 'Entrée',
     output: 'Sortie',
@@ -459,7 +454,6 @@ const de: Strings = {
     pageNewer: 'neuere',
     pageOlder: 'ältere',
     logTitle: 'Arbeitsprotokoll',
-    viewMore: 'Mehr anzeigen',
     logCommand: 'Alle Zeilen der Sitzung in einem scrollbaren Bereich öffnen',
     input: 'Eingabe',
     output: 'Ausgabe',
@@ -538,7 +532,6 @@ const it: Strings = {
     pageNewer: 'più recenti',
     pageOlder: 'più vecchi',
     logTitle: 'Registro di lavoro',
-    viewMore: 'Mostra di più',
     logCommand: 'Apri tutte le righe della sessione in un pannello scorrevole',
     input: 'Input',
     output: 'Output',
@@ -618,7 +611,6 @@ const pt: Strings = {
     pageNewer: 'mais recentes',
     pageOlder: 'mais antigos',
     logTitle: 'Registo de trabalho',
-    viewMore: 'Ver mais',
     logCommand: 'Abrir todas as linhas da sessão num painel com deslocamento',
     input: 'Entrada',
     output: 'Saída',
@@ -701,7 +693,6 @@ const vi: Strings = {
     pageNewer: 'mới hơn',
     pageOlder: 'cũ hơn',
     logTitle: 'Nhật ký công việc',
-    viewMore: 'Xem thêm',
     logCommand: 'Mở mọi dòng của phiên trong một ngăn có thể cuộn',
     input: 'Đầu vào',
     output: 'Đầu ra',

@@ -8,7 +8,7 @@ import { stepCosts } from './cost'
 import { TASK_TOOLS, classify, clean, firstLine, keepNewest, memoryIds, setupFrom, shortModel, stopOf, taskNotice, taskOf } from './map'
 import type { Setup } from './map'
 import { inputOf, keepDetail, textOf } from './details'
-import { LOG_PANE, ZOOMS, drawPane, escapeDetail, openLog } from './pane'
+import { DETAIL_PANE, LOG_PANE, ZOOMS, drawPane, forgetDetailPane, openLog } from './pane'
 import { SHELL_TOOLS, exitCodeOf, expectedMs, remember, toolKey } from './progress'
 import { AFTER_MS } from './silk'
 import { readBoard } from './board'
@@ -437,9 +437,9 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'Pane', requestId: PANE }, ($, e) => drawPane($, e, setup, above))
   // The log pane: every row alone, so its own scrolling, the wheel's and its scroll bar, is the list's.
   on('ui.render', { component: 'Pane', requestId: LOG_PANE }, ($, e) => drawPane($, e, setup, above, 'log'))
-  // Escape in either pane closes the row's card open there, the first Escape after a press too, as the press gave the
-  // pane the keys. With no card open the key goes on and hands the keys back to the prompt.
-  on('ui.key', { component: 'Pane', requestId: [PANE, LOG_PANE], key: 'escape' }, ($, e, next) => (escapeDetail($, e.requestId) ? {} : next(e)))
+  // The card of a row pressed under the map, in a pane of its own that Escape closes; closed, the card is forgotten.
+  on('ui.render', { component: 'Pane', requestId: DETAIL_PANE }, ($, e) => drawPane($, e, setup, above, 'detail'))
+  on('ui.close', { id: DETAIL_PANE }, ($, e, next) => (forgetDetailPane($), next(e)))
   on('command.run', { command: 'lot-map-log' }, async $ => {
     await openLog($, t.progress.logTitle)
     return { text: t.progress.logTitle }

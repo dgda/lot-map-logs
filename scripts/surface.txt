@@ -13,7 +13,8 @@
 ./register.tsx hooks: turn.complete
 ./register.tsx hooks: turn.start
 ./register.tsx hooks: turn.step
-./register.tsx hooks: ui.key{component=Pane, requestId=lot-map|?, key=escape}
+./register.tsx hooks: ui.close{id=?}
+./register.tsx hooks: ui.render{component=Pane, requestId=?}
 ./register.tsx hooks: ui.render{component=Pane, requestId=?}
 ./register.tsx hooks: ui.render{component=Pane, requestId=lot-map}
 ./register.tsx calls: $.clock.after
@@ -29,6 +30,7 @@
 ./register.tsx calls: $.store.get
 ./register.tsx calls: $.store.set
 ./register.tsx calls: $.ui.blit
+./register.tsx calls: $.ui.close
 ./register.tsx calls: $.ui.invalidate
 ./register.tsx calls: $.ui.open
 ./register.tsx calls: $.ui.resolve
@@ -43,7 +45,9 @@
 ./board.ts arguments: $.session.usage{breakdown='summary'}
 ./pane.tsx arguments: $.store.set('mapZoom')
 ./pane.tsx arguments: $.store.set('paneMin')
+./pane.tsx arguments: $.ui.close{id}
 ./pane.tsx arguments: $.ui.invalidate('ui.render')
+./pane.tsx arguments: $.ui.open{id, title, focus, closeOnEscape}
 ./pane.tsx arguments: $.ui.open{id, title, focus}
 ./pane.tsx arguments: $.ui.resolve(not written out)
 ./progress.ts arguments: $.store.get(not written out)
