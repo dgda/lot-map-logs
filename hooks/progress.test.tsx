@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { prettyJson } from './details'
-import { jsonSpans, scrolledTo } from './pane'
+import { detailCard, escapeDetail, jsonSpans, openDetail, scrolledTo } from './pane'
 import { barOf, clockOf, exitCodeOf, outcomeOf, progressText, shellKey, stampOf, toolKey } from './progress'
 import { figureOf, footSilk } from './silk'
 import { stringsFor } from './text'
@@ -442,4 +442,22 @@ test('with rowDetails a call\'s JSON input and output are laid out and drawn in 
   log = await $.ui.mount(LOG)
   expect((await log.findAll({ type: 'Text', text: /^plain words$/ }))[0]?.props.color).toBeUndefined()
   await log.unmount()
+})
+
+test('Escape closes the card open in the pane it was pressed in, and only there; with no card it lets the key go on', () => {
+  // The harness raises no ui.key, so this holds the hook's decision: the card's state as the module keeps it, with a
+  // stand-in for the one call it makes, the redraw.
+  const $ = { ui: { invalidate: () => undefined } } as never
+  expect(escapeDetail($, 'lot-map')).toBe(false)
+  expect(escapeDetail($, 'lot-map-log')).toBe(false)
+  openDetail($, 'row-1', 'map')
+  expect(escapeDetail($, 'lot-map-log')).toBe(false)
+  expect(detailCard.shown).toBe('row-1')
+  expect(escapeDetail($, 'lot-map')).toBe(true)
+  expect(detailCard.shown).toBeUndefined()
+  expect(escapeDetail($, 'lot-map')).toBe(false)
+  openDetail($, 'row-2', 'log')
+  expect(escapeDetail($, 'lot-map')).toBe(false)
+  expect(escapeDetail($, 'lot-map-log')).toBe(true)
+  expect(detailCard.shown).toBeUndefined()
 })

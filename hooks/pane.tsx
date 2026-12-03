@@ -80,6 +80,17 @@ export function closeDetail($: EngineInterface): void {
 }
 
 /**
+ * Escape pressed in one of the panes: closes the card open in that pane and says it did, so the key is taken; with no
+ * card open there it does nothing, and Escape goes on to hand the keys back as it always has.
+ */
+export function escapeDetail($: EngineInterface, requestId: string): boolean {
+  const pane: PaneMode = requestId === LOG_PANE ? 'log' : 'map'
+  if (detailCard.shown === undefined || detailCard.pane !== pane) return false
+  closeDetail($)
+  return true
+}
+
+/**
  * The widths, in CSS pixels, the editor may draw the map at. Its pane is a third of the panel tall and cannot be made
  * taller, so the person zooms the map out until it fits, rows and all. Past the last, the map is as wide as the pane.
  */

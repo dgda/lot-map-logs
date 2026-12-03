@@ -2,6 +2,10 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.14.2-logs.3 (2026-12-03)
+
+- Escape closes a row's card: the one floating over the map, in the map's pane, and the one in the Work log, in that pane. A row pressed gives its pane the keys, so the first Escape after it closes the card. With no card open Escape does as it did, handing the keys back to the prompt. Needs Claude Code 2.1.334 or later, the first this fork found with the `ui.key` event; an older Claude Code does not load the mod.
+
 ## 0.14.2-logs.2 (2026-12-01)
 
 - A row's card lays out JSON as jq does: a call's input and any output that is a JSON object or array, or lines of them, two spaces an indent, keys blue, strings green, numbers orange, `true` and `false` purple, `null` and the marks between quiet. A string inside that holds JSON, as a tool's text often does, is opened too. JSON is laid out before a part is cut at its bound; a line cut there still draws, and anything else is drawn as it came.

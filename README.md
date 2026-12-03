@@ -40,6 +40,7 @@ With `rowDetails` on, pressing a row opens a card: the row, when it started and 
 
 - In the map pane the card floats over the map and shows what fits; where there is more, `…` and `View more ↗` open the whole card in the Work log.
 - In the Work log the card takes the list's place, drawn whole, and the pane scrolls it.
+- Escape closes the card, in either pane.
 
 This is content, which upstream lot-map never holds. It stays in the mod's memory for the session alone: never written to disk, the newest 400 calls, each part cut at 20,000 characters. See [PRIVACY.md](PRIVACY.md).
 
@@ -80,7 +81,7 @@ If upstream `lot-map` is installed, turn it off first: the two draw the same pan
 claude plugin disable lot-map@lot-map
 ```
 
-The pane opens by itself when a session starts; with `openAtStart` off it waits for `/lot-map`. In a terminal it needs at least 144 columns, otherwise type `/lot-map`, and it draws text only unless you ask for the map, as a picture or in braille dots: see [In a terminal](#in-a-terminal). Built and tested on Claude Code 2.1.321 on macOS; users report it working on Windows and Linux as well.
+The pane opens by itself when a session starts; with `openAtStart` off it waits for `/lot-map`. In a terminal it needs at least 144 columns, otherwise type `/lot-map`, and it draws text only unless you ask for the map, as a picture or in braille dots: see [In a terminal](#in-a-terminal). Built and tested on Claude Code 2.1.321 on macOS (this fork needs 2.1.334 or later, for Escape on a row's card); users report it working on Windows and Linux as well.
 
 On a Team or Enterprise login the transcript may get notices like `lot-map-logs: its classic.PreToolUse hook was skipped`. Turn `guardedHooks` off and they stop; [Options](#what-it-shows) says what the map loses for it.
 

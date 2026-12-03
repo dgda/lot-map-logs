@@ -13,6 +13,7 @@
 ./register.tsx hooks: turn.complete
 ./register.tsx hooks: turn.start
 ./register.tsx hooks: turn.step
+./register.tsx hooks: ui.key{component=Pane, requestId=lot-map|?, key=escape}
 ./register.tsx hooks: ui.render{component=Pane, requestId=?}
 ./register.tsx hooks: ui.render{component=Pane, requestId=lot-map}
 ./register.tsx calls: $.clock.after
