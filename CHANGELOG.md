@@ -2,6 +2,11 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.14.2-logs.6 (2026-12-08)
+
+- The fork's features are on in a new install: `rowDetails` is on and `logRows` is `fill` by default. Set `rowDetails` off or `logRows` to `16` for upstream's behaviour.
+- The `Work log ↗` button shows in every pane off the terminal, whatever `logRows` is: above the 16-row list, and on the editor's line of now beside the zoom buttons.
+
 ## 0.14.2-logs.5 (2026-12-03)
 
 - A row pressed in the Work log opens its card in the card's own pane too, which Escape closes, as a row under the map does. The Work log keeps its list.

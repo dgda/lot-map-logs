@@ -2,7 +2,7 @@
 
 `lot-map-logs` is a fork of [lot-map](https://github.com/alexeyw/lot-map) by Aleksei Volodin: a live map of Claude Code's work, in a pane beside the chat. Every tool call, model step, hook and skill sends a pulse from the centre to its station, so you see memory, files, shell, web and agents at work instead of reading a list of commands. This fork adds progress for every call, a log of the whole session that scrolls, and a card for each row with what its call carried.
 
-It runs on your machine and sends nothing anywhere. Local does not mean blind: like any mod that follows tool calls it is handed each call whole. Out of the box it takes names from that and nothing else; with `rowDetails` on it also holds what each call carried, in memory, for the session. [What it reads and keeps](PRIVACY.md), and [the checks that hold it to that](PRINCIPLES.md).
+It runs on your machine and sends nothing anywhere. Local does not mean blind: like any mod that follows tool calls it is handed each call whole. Out of the box it also holds what each call carried (`rowDetails`, on by default), in memory, for the session; with it off it takes names and nothing else. [What it reads and keeps](PRIVACY.md), and [the checks that hold it to that](PRINCIPLES.md).
 
 It follows upstream: this is lot-map 0.14.2 with the fork's changes on top. Everything about the map itself below is upstream's and still holds.
 
@@ -30,13 +30,13 @@ At the foot of the map pane, for what runs now: the call's name, a large figure 
 
 ### The whole session, in a log that scrolls
 
-With `logRows` on `fill`, the map pane lists every row of the session, one per call, and pages it with `▲ newer`, `▼ older` and `↑ N newer`. The map pane itself never scrolls: Claude Code scrolls a whole pane or nothing, so a list that scrolls under a map that stays cannot be had in one pane.
+With `logRows` on `fill`, the default, the map pane lists every row of the session, one per call, and pages it with `▲ newer`, `▼ older` and `↑ N newer`. The map pane itself never scrolls: Claude Code scrolls a whole pane or nothing, so a list that scrolls under a map that stays cannot be had in one pane.
 
-That is what the second pane is for. **Work log** holds every row and nothing else, so its own scroll bar and the wheel scroll the log. Open it with `/lot-map-log` or the `Work log ↗` button above the map pane's list.
+That is what the second pane is for. **Work log** holds every row and nothing else, so its own scroll bar and the wheel scroll the log. Open it with `/lot-map-log` or the `Work log ↗` button above the map pane's list, there whatever `logRows` is set to (the terminal has no button; use the command).
 
 ### Row details
 
-With `rowDetails` on, pressing a row opens a card: the row, when it started and ended on your machine's clock, how long it took against its usual time, its exit code, and what the call carried: a tool's input and output, your prompt and the response it got, a model step's words. Prompts and responses render as markdown. JSON in a call's input or output is laid out and coloured as `jq` does, with JSON inside its strings opened too.
+With `rowDetails` on, the default, pressing a row opens a card: the row, when it started and ended on your machine's clock, how long it took against its usual time, its exit code, and what the call carried: a tool's input and output, your prompt and the response it got, a model step's words. Prompts and responses render as markdown. JSON in a call's input or output is laid out and coloured as `jq` does, with JSON inside its strings opened too.
 
 - A row pressed, under the map or in the Work log, opens its card in a pane of its own, drawn whole, which Escape closes. Escape reaches it once it has the keyboard: at once when the prompt had it, else after a click in the card.
 
@@ -142,7 +142,7 @@ A pulse flies out when something starts and returns when it ends. Refusals and e
 - **Subagents.** Each one still at work circles the Agents station as a small dot, and its calls start from there.
 - **The answer.** One wide ring leaves the centre when the answer is ready.
 
-Below the map are a line that says what runs now, and the last 16 rows (with `logRows` set to `fill`, as many as the desktop pane has room for): `●` running, `·` done, `✕` failed or blocked, `◆` a change of model. Finished calls that follow one another at one station fold into one row, marked `+2` for the two it stands for besides the one named. A call still running is never pushed out of the list by what came after it: it stays as the last row until it ends, so the list and the map say the same. Such rows take half the list at most; with more still running than that, the last one is marked `+22` for the rest.
+Below the map are a line that says what runs now, and, in the desktop app's docked pane, every row of the session (with `logRows` set to `16`, and everywhere else, the last 16 rows): `●` running, `·` done, `✕` failed or blocked, `◆` a change of model. Finished calls that follow one another at one station fold into one row, marked `+2` for the two it stands for besides the one named. A call still running is never pushed out of the list by what came after it: it stays as the last row until it ends, so the list and the map say the same. Such rows take half the list at most; with more still running than that, the last one is marked `+22` for the rest.
 
 Each row is one line. Its words are cut at the pane's edge; its time stands in a column at the right, with a dash for what took none, such as a message arriving, and on the answer's row the length of the whole turn. A row with a long label has a `▸` before its time: press it to read the row whole, and again to close it. One row is open at a time. In a terminal the line of now also holds the context percentage and the model at its right, since no drawing is there to show them.
 
@@ -237,7 +237,7 @@ Each of these with a picture of its values: [How the options look](docs/options.
 | `motion` | `full` | `full`, or `reduced`: nothing flies, spreads or spins. A call still lights its station and flashes its spoke, the route still gets its leg, and those only fade; the clock hands around a running station stay, as slow as a clock's |
 | `textSize` | `footnote` | the size of the rows under the map: `caption`, `footnote` or `body`. A terminal has one size and ignores it |
 | `openAtStart` | `true` | whether the pane opens by itself when a session starts. With `false` it stays closed until you type `/lot-map`; the map is kept from the session's first call all the same, so it is whole when you open it |
-| `logRows` | `16` | how many rows the list under the map shows: `16`, or `fill`, every row of the session, one per call, paged with `▲ newer` and `▼ older` (the map pane never scrolls; the Work log pane does). Only in the desktop app's docked pane; a terminal, the editor and the mobile app keep 16 |
+| `logRows` | `fill` | how many rows the list under the map shows: `16`, or `fill`, every row of the session, one per call, paged with `▲ newer` and `▼ older` (the map pane never scrolls; the Work log pane does). Only in the desktop app's docked pane; a terminal, the editor and the mobile app keep 16 |
 
 ### What it shows
 
@@ -247,7 +247,7 @@ Each of these with a picture of its values: [How the options look](docs/options.
 | `guardedHooks` | `true` | turn off on a Team or Enterprise login where the transcript gets notices like `lot-map: its classic.PreToolUse hook was skipped`. An organisation's guard keeps mods away from five events there, and with this off the mod adds no hook on them. The map then loses the Hooks station, the records a hook adds, the row of a typed slash command and the mark of a compaction; a call a hook refused still gets its `✕`, as a failed call and not as a blocked one |
 | `subagentNames` | `false` | a subagent's model step says which subagent it is, by the few words it was started with, up to 40 characters; off, it says only that it is a subagent |
 | `contextCost` | `false` | each row says about how many tokens the context grew by with its call's answer, and the map adds each station's sum to its count. An estimate, shown one step late; see [What each call adds to the context](#what-each-call-adds-to-the-context) |
-| `rowDetails` | `false` | pressing a row opens a card with what its call carried: a tool's input and output, your prompt and its response, a model step's words. Held in memory for the session alone, the newest 400 calls; see [Row details](#row-details). Off, the mod keeps names alone, as upstream does |
+| `rowDetails` | `true` | pressing a row opens a card with what its call carried: a tool's input and output, your prompt and its response, a model step's words. Held in memory for the session alone, the newest 400 calls; see [Row details](#row-details). Off, the mod keeps names alone, as upstream does; upstream has no such option |
 | `contextWindow` | `model` | what the ring and its percentage measure the context against: `model`, the model's whole window, as the status line does; or `compaction`, the auto-compact window, such as one set with `autoCompactWindow`, where it is smaller than the model's. Without one, or with auto-compaction off, `compaction` shows the same as `model`. The window is read at a session's first model step, after a compaction and on a change of model; with `guardedHooks` off, not after a compaction |
 
 ### Memory and servers
@@ -323,7 +323,7 @@ echo '{"theme":"dark","colors":"accent=#7fb4ff,active=#b8d6ff,text=#e6edf7"}' | 
 
 The mod makes no network requests, reads no files, runs no processes, calls no model and adds nothing to the conversation. Its rows live only for the session, and so does what `rowDetails` holds. The same on one page: [Privacy](PRIVACY.md).
 
-Like any mod that follows tool calls, it is handed every call's whole input, including command lines and the text written to files. It takes names from that and nothing else; the code that does so is `classify` in `hooks/classify.ts`. With `rowDetails` on it also holds, in its own memory for the session, what each call carried; that is the one exception, and it is off by default. A marketplace added from this repository follows its `logs` branch, so an update brings whatever is there: read the diff before updating if that matters to you.
+Like any mod that follows tool calls, it is handed every call's whole input, including command lines and the text written to files. It takes names from that and nothing else; the code that does so is `classify` in `hooks/classify.ts`. With `rowDetails` on, the default, it also holds, in its own memory for the session, what each call carried; that is the one exception, and turning it off restores names alone. A marketplace added from this repository follows its `logs` branch, so an update brings whatever is there: read the diff before updating if that matters to you.
 
 By default it asks Claude Code for one thing: how full the context window is, after each model step. With `contextCost` on it also keeps, from the same answer, how many tokens that is, and puts a number on each row and station; it reads nothing more for it. With `contextWindow` set to `compaction` it also asks how the context divides up, at a session's first model step and again after a compaction or a change of model, and takes from the answer only the size of the auto-compact window. Between sessions it keeps two things, in Claude Code's own store for the plugin: the name of the model last used in each folder, stored under the folder's full path, so that it can show a change; and how long calls took, the last five times per key, for their progress. A key is a command's program and subcommand, a tool's name, a subagent's type, a model; never a command line, a path or an address.
 

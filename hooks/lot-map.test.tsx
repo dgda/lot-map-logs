@@ -918,7 +918,7 @@ test('the context ring, the crew, the model change and the light theme are drawn
 
 const stepOn = (model: string) => ({ turnId: 't1', index: 0, model, messageCount: 1 }) as const
 
-test('a model that changes mid-session is a row of its own, and the first model of a session is not', { options: OWN }, async ($, on) => {
+test('a model that changes mid-session is a row of its own, and the first model of a session is not', { options: { ...OWN, rowDetails: false, logRows: '16' } }, async ($, on) => {
   on('clock.now', () => ({ value: 1_000_000 }))
   on('turn.step', async function* () {
     return { turnId: 't1', index: 0, answer: '', toolUses: [] } as never
@@ -1385,7 +1385,7 @@ test('the idle status line shows the model name when one is known', () => {
   expect(describeNow(withContext, t)).toContain('42%')
 })
 
-test('a row is one line: its words are cut at the edge, its time has a column, and a long one opens on a press', { options: { textSize: 'body' } }, async ($, on) => {
+test('a row is one line: its words are cut at the edge, its time has a column, and a long one opens on a press', { options: { textSize: 'body', rowDetails: false } }, async ($, on) => {
   on('clock.now', () => ({ value: 1_000_000 }))
   on('tool.call', () => ({ result: {} }))
   const long = 'Run the plugin tests and then the validator on the whole folder'
@@ -1399,7 +1399,7 @@ test('a row is one line: its words are cut at the edge, its time has a column, a
     expect(row?.props.wrap).toBe('truncate-end')
     expect(row?.props.size).toBe('body')
     // A short label has nothing to open; the long one has one control, and a press turns its row to wrapping and back.
-    const controls = await ui.findAll({ type: 'Button' })
+    const controls = (await ui.findAll({ type: 'Button' })).filter(b => b.props.key !== 'open-log')
     expect(controls.length).toBe(1)
     const key = String(controls[0]?.props.key)
     await ui.press({ key })
@@ -1452,13 +1452,13 @@ function fakeStore(on: (pattern: never, hook: never) => void): Map<string, unkno
   return kept
 }
 
-test('on vscode the zoom buttons share the line of now, and the desktop pane has none', async ($, on) => {
+test('on vscode the zoom buttons and the Work log share the line of now, and the desktop pane has the Work log alone', async ($, on) => {
   on('clock.now', () => ({ value: 1_000_000 }))
   const desktop = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await desktop.findAll({ type: 'Button' })).length).toBe(0)
+  expect((await desktop.findAll({ type: 'Button' })).map(b => b.props.key)).toEqual(['open-log'])
   await desktop.unmount()
   const editor = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  expect((await editor.findAll({ type: 'Button' })).map(b => b.props.label)).toEqual(['Zoom out', 'Zoom in', 'Hide map'])
+  expect((await editor.findAll({ type: 'Button' })).map(b => b.props.label)).toEqual(['Zoom out', 'Zoom in', 'Hide map', 'Work log ↗'])
   // One row holds the line of now and the buttons: they take no row of their own.
   const line = (await editor.findAll({ type: 'Box' })).find(b => b.props.flexDirection === 'row' && /Nothing yet|Nothing is running/.test(b.text ?? '') && /Zoom out/.test(b.text ?? ''))
   expect(line).toBeDefined()
@@ -2311,7 +2311,7 @@ test('logRows fill draws the cut box where a cell of 2.2 to 1 leaves room for mo
   }
 })
 
-test('the list keeps 16 rows by default, in a tall pane too', async ($, on) => {
+test('logRows 16 keeps 16 rows, in a tall pane too', { options: { logRows: '16' } }, async ($, on) => {
   await crowd($, on)
   const { rows, boxes } = await listed($, 'desktop', 90)
   expect(rows.length).toBe(16)
@@ -2341,9 +2341,10 @@ test('foldRows marks a running call kept past the end as held, and no other row'
   expect(foldRows([running, ...after.slice(0, 3)]).some(r => r.isHeld !== undefined)).toBe(false)
 })
 
-test('logRows is fill or 16, whatever else was set', () => {
+test('logRows is 16 when set so, and fill otherwise', () => {
   expect(setupFrom({ logRows: 'fill' }).logRows).toBe('fill')
-  for (const value of ['16', 16, '24', true, undefined]) expect(setupFrom({ logRows: value }).logRows).toBe(16)
+  for (const value of ['24', true, undefined]) expect(setupFrom({ logRows: value }).logRows).toBe('fill')
+  for (const value of ['16', 16]) expect(setupFrom({ logRows: value }).logRows).toBe(16)
 })
 
 test('a task id in the answer of a tool that starts no background task leaves no row running, and the board has an end', { timeoutMs: 60_000 }, async ($, on) => {

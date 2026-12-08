@@ -1,6 +1,6 @@
 {
   "name": "lot-map-logs",
-  "version": "0.14.2-logs.5",
+  "version": "0.14.2-logs.6",
   "description": "A fork of lot-map: the live map beside the chat, with progress for every call, a scrolling work log and a card of what each call carried",
   "author": {
     "name": "dgda, from lot-map by Aleksei Volodin",
@@ -127,8 +127,8 @@
     "rowDetails": {
       "type": "boolean",
       "title": "Open a row to read what its call carried",
-      "default": false,
-      "description": "Pressing a row in the desktop app opens a pane with what its call carried: a tool's input and answer, a message, a model step's words. Held in memory for the session alone, never written to disk: the newest 400 calls, each part cut at 20,000 characters. Off, the mod keeps names alone, as always."
+      "default": true,
+      "description": "Pressing a row in the desktop app opens a pane with what its call carried: a tool's input and answer, a message, a model step's words. Held in memory for the session alone, never written to disk: the newest 400 calls, each part cut at 20,000 characters. On by default; off, the mod keeps names alone."
     },
     "contextWindow": {
       "type": "string",
@@ -212,8 +212,8 @@
         "16",
         "fill"
       ],
-      "default": "16",
-      "description": "How many rows the list under the map shows: 16, or fill, as many as the pane has room for below the map, never fewer than 16. Fill is for the desktop app's docked pane; a terminal, the editor and the mobile app keep 16."
+      "default": "fill",
+      "description": "How many rows the list under the map shows: fill, the default, as many as the pane has room for below the map, never fewer than 16; or 16. Fill is for the desktop app's docked pane; a terminal, the editor and the mobile app keep 16."
     },
     "terminalView": {
       "type": "string",

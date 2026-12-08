@@ -131,7 +131,7 @@ export function setupFrom(options: Readonly<Record<string, unknown>> = {}): Setu
     openAtStart: flag(options.openAtStart, true),
     subagentNames: flag(options.subagentNames, false),
     contextCost: flag(options.contextCost, false),
-    rowDetails: flag(options.rowDetails, false),
+    rowDetails: flag(options.rowDetails, true),
     contextWindow: options.contextWindow === 'compaction' ? 'compaction' : 'model',
     theme: options.theme === 'dark' || options.theme === 'light' ? options.theme : 'auto',
     background: options.background === 'transparent' ? 'transparent' : 'solid',
@@ -140,7 +140,7 @@ export function setupFrom(options: Readonly<Record<string, unknown>> = {}): Setu
     layout: options.layout === 'you-bottom' ? 'you-bottom' : 'you-top',
     motion: options.motion === 'reduced' ? 'reduced' : 'full',
     textSize: options.textSize === 'caption' || options.textSize === 'body' ? options.textSize : 'footnote',
-    logRows: options.logRows === 'fill' ? 'fill' : 16,
+    logRows: options.logRows === '16' || options.logRows === 16 ? 16 : 'fill',
     terminalView: options.terminalView === 'picture' || options.terminalView === 'braille' ? options.terminalView : 'text',
     cellShape: cellShapeFrom(options.cellShape),
   }

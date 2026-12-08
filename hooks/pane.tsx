@@ -384,6 +384,8 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
   }
   const isEditor = e.surface === 'vscode'
   const zoom = isEditor ? state.zoom : undefined
+  // The Work log's own pane, opened from every layout but the terminal's, whatever the rows under the map.
+  const openLogButton = <Button key="open-log" plain dimColor label={`${t.progress.logTitle} ↗`} onPress={() => void quietly(() => openLog($, t.progress.logTitle))} />
   const map = <Svg source={drawMap(state, now, setup)} alt={`${t.title}. ${describeNow(state, t)}`} {...(zoom !== undefined ? { width: zoom, height: Math.round(zoom * MAP_ASPECT) } : {})} />
   if (!isEditor) {
     if (isFill) {
@@ -396,7 +398,7 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
         ...(offset > 0 ? [<Button key="page-newer" plain dimColor label={`▲ ${t.progress.pageNewer}`} onPress={() => page(-PAGE)} />] : []),
         ...(offset > 0 ? [<Button key="newest" plain dimColor label={t.progress.newer(offset)} onPress={() => void quietly(() => change($, b => ({ ...b, logOffset: 0 })))} />] : []),
         ...(offset < listWindow.last ? [<Button key="page-older" plain dimColor label={`▼ ${t.progress.pageOlder}`} onPress={() => page(PAGE)} />] : []),
-        <Button key="open-log" plain dimColor label={`${t.progress.logTitle} ↗`} onPress={() => void quietly(() => openLog($, t.progress.logTitle))} />,
+        openLogButton,
       ]
       const back =
         controls.length > 0
@@ -428,6 +430,13 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
       <Box flexDirection="column">
         {map}
         {current}
+        {e.surface !== 'terminal'
+          ? [
+              <Box key="list-controls" flexDirection="row" justifyContent="flex-end">
+                {openLogButton}
+              </Box>,
+            ]
+          : []}
         {feed}
         {footer}
       </Box>
@@ -446,6 +455,7 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
         <Button key="zoom-out" plain dimColor label={t.zoomOut} onPress={() => quietly(() => setView($, { zoom: zoomStep(zoom, -1) }))} />
         <Button key="zoom-in" plain dimColor label={t.zoomIn} onPress={() => quietly(() => setView($, { zoom: zoomStep(zoom, 1) }))} />
         <Button key="hide" plain dimColor label={t.hideMap} onPress={() => quietly(() => setView($, { minimized: true }))} />
+        {openLogButton}
       </Box>
       {feed}
       {footer}
