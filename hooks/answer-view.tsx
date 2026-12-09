@@ -29,10 +29,14 @@ export function spanOf(ms: number): string {
   return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`
 }
 
-/** The calls running now that the estimate counts on: any with a usual time, model steps among them; not messages. */
+/**
+ * The calls running now that the answer waits on, for the least it still needs: any with a usual time, model steps
+ * among them. Not messages, and not background tasks: the answer goes on without them, and a dev server's two hours
+ * would hold it up for as long.
+ */
 export function runningOf(entries: readonly Entry[], now: number): Running[] {
   return entries
-    .filter(x => x.status === 'run' && x.key !== undefined && x.station !== 'you')
+    .filter(x => x.status === 'run' && x.key !== undefined && x.station !== 'you' && x.task === undefined)
     .map(x => ({ ...(x.expectedMs !== undefined ? { expectedMs: x.expectedMs } : {}), elapsedMs: Math.max(0, now - x.startedAt) }))
 }
 
@@ -75,6 +79,8 @@ export type Money = {
   limits?: readonly { kind: string; percentUsed: number }[]
   /** The last answer kept, and today's answers on this machine's clock: how many, and what they cost. */
   recent?: { last?: AnswerRecord; today: number; todayUsd: number }
+  /** Background tasks still running: said where the time would be, once the answer is done. */
+  background?: number
 }
 
 /** A rate-limit window this full is said in the warning colour. Below it, the fullest window is said quietly. */
@@ -98,18 +104,20 @@ export function answerLines(run: Run | undefined, ended: Ended | undefined, est:
   // Always at the end of the cost line: the whole session so far and, at rest, today's answers.
   const session = money.usd !== undefined ? [t.answer.session(`${mark}${usdText(money.usd)}`)] : []
   const today = money.recent !== undefined && money.recent.today > 0 ? [t.answer.today(money.recent.today, usdText(money.recent.todayUsd))] : []
+  // The answer is over, its background work is not: said, so a bar still moving below is not taken for the answer.
+  const busy = (money.background ?? 0) > 0 ? t.answer.background(money.background ?? 0) : ''
   const withEst = (parts: string[]): string => (parts.length > 0 ? `${parts.join(' · ')} ${t.answer.est}` : '')
   if (run === undefined || est === undefined) {
     if (ended === undefined) {
       const last = money.recent?.last
       const basis = last !== undefined ? t.answer.last([last.pipeline !== undefined ? pipelineText(last.pipeline) : kindsText(last.kinds, t), clockOf(last.ms), ...(last.usd !== undefined ? [usdText(last.usd)] : [])].join(' · ')) : ''
-      return { status: t.answer.idle, elapsed: '', basis, accuracy, cost: withEst([...session, ...today]), limit, isLimitHigh, bar: { done: 0, from: 0, to: 0, tone: 'idle' } }
+      return { status: t.answer.idle, elapsed: busy, basis, accuracy, cost: withEst([...session, ...today]), limit, isLimitHigh, bar: { done: 0, from: 0, to: 0, tone: 'idle' } }
     }
     const was = ended.est !== undefined ? `${t.answer.estimateWas(spanOf(ended.est[0]), spanOf(ended.est[1]))} ${ended.isHit === true ? '✓' : '✗'}` : t.answer.noEstimate
     const cost = withEst([...(ended.usd !== undefined ? [`${mark}${usdText(ended.usd)}`] : []), ...session, ...today])
     // One that took longer than its first estimate shows where that estimate ended, and the time past it.
     const estimatedAt = ended.est !== undefined && ended.activeMs > ended.est[1] ? ended.est[1] / ended.activeMs : undefined
-    return { status: t.answer.doneIn(clockOf(ended.tookMs)), elapsed: '', basis: was, accuracy, cost, limit, isLimitHigh, bar: { done: 1, from: 1, to: 1, tone: 'done', ...(estimatedAt !== undefined ? { estimatedAt } : {}) } }
+    return { status: t.answer.doneIn(clockOf(ended.tookMs)), elapsed: busy, basis: was, accuracy, cost, limit, isLimitHigh, bar: { done: 1, from: 1, to: 1, tone: 'done', ...(estimatedAt !== undefined ? { estimatedAt } : {}) } }
   }
   // What the answer cost so far, and at the pace it spends, what it will likely cost when the estimate says it ends.
   const soFar = money.usd !== undefined && run.usdAtStart !== undefined ? Math.max(0, money.usd - run.usdAtStart) : undefined
@@ -120,7 +128,8 @@ export function answerLines(run: Run | undefined, ended: Ended | undefined, est:
   const cost = withEst([...(soFar !== undefined ? [t.answer.soFar(`${mark}${usdText(soFar)}`)] : []), ...(projected !== undefined ? [projected] : []), ...session])
   const lo = est.loMs ?? 0
   const hi = est.hiMs ?? 0
-  const left = spanOf(lo) === spanOf(hi) ? t.answer.leftOne(spanOf(hi)) : t.answer.left(spanOf(lo), spanOf(hi))
+  // A low end of a few seconds says nothing a person can use: the high end alone, `about 15 s left`.
+  const left = spanOf(lo) === spanOf(hi) || lo < 5_000 ? t.answer.leftOne(spanOf(hi)) : t.answer.left(spanOf(lo), spanOf(hi))
   const status =
     est.state === 'waiting'
       ? t.answer.waiting
@@ -205,7 +214,7 @@ export async function drawAnswerHead($: EngineInterface, e: PaneInput, setup: Se
   const est = run === undefined ? undefined : estimateOf(run, now, live.learned, runningOf(entries, now))
   if (run !== undefined && est !== undefined) noteFirstEstimate(run, est)
   const usd = await usdNow($)
-  const lines = answerLines(run, live.ended, est, live.learned, t, { ...(usd !== undefined ? { usd: usd.usd, isUnknownPrice: usd.isUnknownPrice } : {}), limits: await limitsNow($), recent: recentOf(live.history, now) })
+  const lines = answerLines(run, live.ended, est, live.learned, t, { ...(usd !== undefined ? { usd: usd.usd, isUnknownPrice: usd.isUnknownPrice } : {}), limits: await limitsNow($), recent: recentOf(live.history, now), background: entries.filter(x => x.status === 'run' && x.task !== undefined).length })
   const isTerminal = e.surface === 'terminal'
   const head: RenderElement[] = [
     <Box key="answer-status" flexDirection="row" gap={2} alignItems="flex-end">
@@ -270,7 +279,7 @@ export async function drawAnswerHead($: EngineInterface, e: PaneInput, setup: Se
             <Box key={`answer-run-${x.id}`} flexDirection="row" gap={1} alignItems="center">
               <Box flexGrow={1} flexShrink={1} minWidth={0}>
                 <Text mono size={setup.textSize} dimColor wrap="truncate-end">
-                  {`${t.stations[x.station].padEnd(column)} ${x.label}`}
+                  {`${t.stations[x.station].padEnd(column)} ${x.label}${x.task !== undefined ? ` · ${t.answer.inBackground}` : ''}`}
                 </Text>
               </Box>
               {Svg !== undefined && progress !== undefined ? [<Svg source={rowRibbon(progress, setup)} alt={ribbonAlt(progress, t)} width={56} height={8} />] : []}

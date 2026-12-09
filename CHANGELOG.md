@@ -2,6 +2,14 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.15.0-logs.5 (2026-12-09)
+
+- Background tasks no longer hold up the estimate: the least an answer still needs counts only the calls it waits on, so a dev server's two hours in the background no longer read as two hours left. Their bars stay, marked `background`.
+- Once an answer is done, its background tasks still running are said where the time was: `1 background task running`.
+- "Run the tests and tell me" is one answer: when a background task the last answer started reports back and Claude takes up its result, that answer reopens, its estimate and cost go on, and it is kept once, to the end of the follow-up. A task of an older answer reopens nothing.
+- Found by a sweep of some 46,000 combinations: todos marked done at the very start, or all done while the answer is still written, no longer read as `about 1 s left`; a pipeline run past where its course usually ends falls back to the kind's own times, `longer than usual` among them.
+- A low end of a few seconds is left out: `about 15 s left`, not `about 1 s–15 s left`.
+
 ## 0.15.0-logs.4 (2026-12-09)
 
 - At rest the answer progress head keeps its figures: the last answer (its kinds, time and cost, read back from the records after a restart), the session's estimated cost and today's answers and their cost, the fullest rate-limit window and the accuracy. The session's cost stands at the end of the cost line in every state.

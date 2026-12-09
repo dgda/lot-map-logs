@@ -279,11 +279,13 @@ export type Run = {
   est?: [number, number]
   /** The session's estimated cost when the message came, so the answer's own is what it moved by since. */
   usdAtStart?: number
+  /** The background tasks it started, by id: one reporting back after the answer reopens it. */
+  tasks: string[]
 }
 
 export function newRun(startedAt: number, cwd: string): Run {
   const folder = cwd.split(/[\\/]/).filter(Boolean).pop() ?? ''
-  return { startedAt, project: projectOf(cwd), folder: folder.slice(0, 40), kinds: ['other'], kindsFrom: 'pending', waitedMs: 0, steps: 0, todos: new Map(), doneAt: [], subagents: 0, stages: [] }
+  return { startedAt, project: projectOf(cwd), folder: folder.slice(0, 40), kinds: ['other'], kindsFrom: 'pending', waitedMs: 0, steps: 0, todos: new Map(), doneAt: [], subagents: 0, stages: [], tasks: [] }
 }
 
 /** Working time so far: from the message, less what was spent waiting on the person, a wait still going included. */
@@ -345,13 +347,16 @@ export function estimateOf(run: Run, now: number, learned: Learned, running: rea
   if (total > 0) {
     // The todos: their pace so far, blended with the usual pace per todo in this project as more of them are done.
     const usual = learned.perTodo.get(run.project) ?? learned.perTodo.get('')
-    const pace = done > 0 ? (run.doneAt[done - 1] ?? activeMs) / done : undefined
+    // Todos marked done at the very start say nothing of a pace: no time passed for them.
+    const doneAtLast = run.doneAt[done - 1] ?? activeMs
+    const pace = done > 0 && doneAtLast > 0 ? doneAtLast / done : undefined
     const w = done / total
     const per = pace !== undefined && usual !== undefined ? w * pace + (1 - w) * usual : (pace ?? usual)
-    if (per !== undefined) {
+    if (per !== undefined && per > 0) {
       const sinceLast = activeMs - (run.doneAt[done - 1] ?? 0)
-      const left = Math.max(per * (total - done) * 0.2, per * (total - done) - Math.min(sinceLast, per))
-      const spread = 0.15 + 0.5 * (1 - w)
+      // Every todo done, the answer is still being written: a wrap-up of a fraction of a todo, not nothing.
+      const left = done === total ? Math.max(5_000, per * 0.25 - Math.min(sinceLast, per * 0.2)) : Math.max(per * (total - done) * 0.2, per * (total - done) - Math.min(sinceLast, per))
+      const spread = done === total ? 0.6 : 0.15 + 0.5 * (1 - w)
       lo = left * (1 - spread)
       hi = left * (1 + spread)
       basis = 'todos'
@@ -362,15 +367,19 @@ export function estimateOf(run: Run, now: number, learned: Learned, running: rea
     const at = run.stages[reached]?.atMs ?? 0
     const usualAt = course.at[reached] ?? 0
     const ratio = usualAt > 0 ? Math.min(2, Math.max(0.5, at / usualAt)) : 1
-    const left = Math.max(0, (course.total - usualAt) * ratio - (activeMs - at))
-    const spread = 0.1 + 0.4 * (1 - (reached + 1) / course.keys.length)
-    lo = left * (1 - spread)
-    hi = left * (1 + spread)
-    basis = 'stages'
+    const left = (course.total - usualAt) * ratio - (activeMs - at)
+    // Run past where its course usually ends: the stages say no more, and the kind's own times decide, `longer
+    // than usual` among them. The stage reached is still said.
     stage = { at: reached + 1, of: course.keys.length }
+    if (left > 0) {
+      const spread = 0.1 + 0.4 * (1 - (reached + 1) / course.keys.length)
+      lo = left * (1 - spread)
+      hi = left * (1 + spread)
+      basis = 'stages'
+    }
   }
   if (basis === undefined && prior !== undefined) {
-    if (prior.hi - activeMs <= 0 && floor === 0) return { state: 'long', activeMs, elapsedMs, ...todos, basis: prior.basis }
+    if (prior.hi - activeMs <= 0 && floor === 0) return { state: 'long', activeMs, elapsedMs, ...todos, ...(stage !== undefined ? { stage } : {}), basis: prior.basis }
     lo = Math.max(0, prior.lo - activeMs)
     hi = Math.max(0, prior.hi - activeMs)
     basis = prior.basis
@@ -448,7 +457,27 @@ export function milestoneOf(tool: string, input: Record<string, unknown>, key: s
 // ---- what the module holds ----------------------------------------------------------------------
 
 /** The answer running now and how the last one ended, the records and what they teach. A reload starts it over. */
-export const live: { run?: Run; ended?: Ended; history: AnswerRecord[]; learned: Learned; cwd: string } = { history: [], learned: NOTHING_LEARNED, cwd: '' }
+export const live: { run?: Run; ended?: Ended; history: AnswerRecord[]; learned: Learned; cwd: string; last?: Run } = { history: [], learned: NOTHING_LEARNED, cwd: '' }
+
+/**
+ * A background task of the last answer reported back and Claude takes up its result: that answer reopens, its record
+ * taken back, so that it is kept once, from the message to the end of the follow-up. "Run the tests and tell me" is
+ * one answer, however long the tests ran after the first reply. A task of an older answer reopens nothing.
+ */
+export function reopen(task: string): Run | undefined {
+  const last = live.last
+  if (live.run !== undefined || last === undefined || !last.tasks.includes(task)) return undefined
+  const kept = live.history[live.history.length - 1]
+  if (kept !== undefined && kept.at >= last.startedAt && kept.project === last.project) {
+    live.history = live.history.slice(0, -1)
+    live.learned = learn(live.history)
+  }
+  // The first estimate stays the one that is judged; the time between the reply and the report is the answer's own.
+  live.run = last
+  live.last = undefined
+  live.ended = undefined
+  return last
+}
 
 /** Fixes the answer's first estimate, of its whole working time, the first time it has one: what accuracy is judged on. */
 export function noteFirstEstimate(run: Run, est: Estimate): void {

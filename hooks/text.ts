@@ -108,6 +108,9 @@ export type Strings = {
     last: (what: string) => string
     /** How far an answer still running is past the high end of its first estimate. */
     over: (d: string) => string
+    /** Background tasks still running after the answer, and the mark of a background task's bar. */
+    background: (n: number) => string
+    inBackground: string
     kinds: Record<'question' | 'fix' | 'build' | 'review' | 'research' | 'test' | 'pipeline' | 'other', string>
   }
 }
@@ -218,6 +221,8 @@ const en: Strings = {
     today: (n, usd) => `today ${n} answer${n === 1 ? '' : 's'} · ${usd}`,
     last: what => `last: ${what}`,
     over: d => `${d} past the estimate`,
+    background: n => `${n} background task${n === 1 ? '' : 's'} running`,
+    inBackground: 'background',
     kinds: { question: 'question', fix: 'small fix', build: 'build/refactor', review: 'review', research: 'research', test: 'run/test', pipeline: 'pipeline', other: 'other' },
   },
 }
@@ -328,6 +333,8 @@ const ru: Strings = {
     today: (n, usd) => `сегодня ${n} ответов · ${usd}`,
     last: what => `последний: ${what}`,
     over: d => `${d} сверх оценки`,
+    background: n => `фоновых задач: ${n}`,
+    inBackground: 'в фоне',
     kinds: { question: 'вопрос', fix: 'мелкая правка', build: 'разработка', review: 'ревью', research: 'исследование', test: 'тесты', pipeline: 'конвейер', other: 'другое' },
   },
 }
@@ -438,6 +445,8 @@ const es: Strings = {
     today: (n, usd) => `hoy ${n} respuestas · ${usd}`,
     last: what => `último: ${what}`,
     over: d => `${d} más de lo estimado`,
+    background: n => `${n} en segundo plano`,
+    inBackground: 'en segundo plano',
     kinds: { question: 'pregunta', fix: 'arreglo', build: 'desarrollo', review: 'revisión', research: 'investigación', test: 'pruebas', pipeline: 'pipeline', other: 'otro' },
   },
 }
@@ -548,6 +557,8 @@ const fr: Strings = {
     today: (n, usd) => `aujourd’hui ${n} réponses · ${usd}`,
     last: what => `dernière : ${what}`,
     over: d => `${d} au-delà de l’estimation`,
+    background: n => `${n} en arrière-plan`,
+    inBackground: 'arrière-plan',
     kinds: { question: 'question', fix: 'correctif', build: 'développement', review: 'revue', research: 'recherche', test: 'tests', pipeline: 'pipeline', other: 'autre' },
   },
 }
@@ -658,6 +669,8 @@ const de: Strings = {
     today: (n, usd) => `heute ${n} Antworten · ${usd}`,
     last: what => `zuletzt: ${what}`,
     over: d => `${d} über der Schätzung`,
+    background: n => `${n} im Hintergrund`,
+    inBackground: 'Hintergrund',
     kinds: { question: 'Frage', fix: 'kleine Korrektur', build: 'Entwicklung', review: 'Review', research: 'Recherche', test: 'Tests', pipeline: 'Pipeline', other: 'Sonstiges' },
   },
 }
@@ -768,6 +781,8 @@ const it: Strings = {
     today: (n, usd) => `oggi ${n} risposte · ${usd}`,
     last: what => `ultima: ${what}`,
     over: d => `${d} oltre la stima`,
+    background: n => `${n} in background`,
+    inBackground: 'in background',
     kinds: { question: 'domanda', fix: 'piccola correzione', build: 'sviluppo', review: 'revisione', research: 'ricerca', test: 'test', pipeline: 'pipeline', other: 'altro' },
   },
 }
@@ -879,6 +894,8 @@ const pt: Strings = {
     today: (n, usd) => `hoje ${n} respostas · ${usd}`,
     last: what => `última: ${what}`,
     over: d => `${d} além da estimativa`,
+    background: n => `${n} em segundo plano`,
+    inBackground: 'em segundo plano',
     kinds: { question: 'pergunta', fix: 'correção', build: 'desenvolvimento', review: 'revisão', research: 'pesquisa', test: 'testes', pipeline: 'pipeline', other: 'outro' },
   },
 }
@@ -993,6 +1010,8 @@ const vi: Strings = {
     today: (n, usd) => `hôm nay ${n} câu trả lời · ${usd}`,
     last: what => `gần nhất: ${what}`,
     over: d => `quá ước tính ${d}`,
+    background: n => `${n} việc chạy nền`,
+    inBackground: 'chạy nền',
     kinds: { question: 'câu hỏi', fix: 'sửa nhỏ', build: 'xây dựng', review: 'review', research: 'tìm hiểu', test: 'kiểm thử', pipeline: 'pipeline', other: 'khác' },
   },
 }

@@ -13,7 +13,7 @@ import { SHELL_TOOLS, exitCodeOf, expectedMs, remember, toolKey } from './progre
 import { AFTER_MS } from './silk'
 import { readBoard } from './board'
 import { terminalMap } from './terminal'
-import { HISTORY, endedOf, estimateOf, learn, live, milestoneOf, newRun, noteFirstEstimate, pipelineOf, reach, readHistory, recordOf, setTodos, writeHistory } from './answer'
+import { HISTORY, endedOf, estimateOf, learn, live, milestoneOf, newRun, noteFirstEstimate, pipelineOf, reach, readHistory, recordOf, reopen, setTodos, writeHistory } from './answer'
 import type { Run, TodoStatus } from './answer'
 import { ANSWER_PANE, runningOf } from './answer-view'
 import { LIMIT_SPARED, commandOf, kindsByHaiku, kindsByWords } from './kinds'
@@ -271,6 +271,11 @@ export const register: Register = (on, options) => {
     if (notice !== undefined) {
       // A background task reporting back is no message of the person's.
       if (notice.status !== undefined) await settle($, notice.id, notice.status)
+      // Claude takes up the result of a task the last answer started: that answer goes on, rather than a new one.
+      if (setup.answerPane && notice.status !== undefined && reopen(notice.id) !== undefined) {
+        watchProgress($)
+        $.ui.invalidate('ui.render')
+      }
     } else if (e.agentId === undefined && e.text !== '') {
       // A new message clears what went wrong on the way to the last answer.
       await quietly(() => change($, b => (b.faults === undefined ? b : { ...b, faults: {} })))
@@ -406,6 +411,7 @@ export const register: Register = (on, options) => {
         live.history = [...live.history, record].slice(-HISTORY)
         live.learned = learn(live.history)
         live.ended = endedOf(record)
+        live.last = run
         await quietly(() => writeHistory($, live.history))
       } else {
         live.ended = undefined
@@ -489,6 +495,8 @@ export const register: Register = (on, options) => {
       const task = wasRefused || ran.isError === true ? undefined : tab !== undefined ? `${TERMINAL_TASK}${tab}` : TASK_TOOLS.has(e.tool) ? taskOf(ran.result) : undefined
       if (task !== undefined) {
         await background($, id, task)
+        // The answer's own background tasks, by id: one that reports back after the reply reopens it.
+        if (live.run !== undefined && !task.startsWith(TERMINAL_TASK)) live.run.tasks = [...live.run.tasks, task].slice(-32)
         return ran
       }
       // A task stopped by hand sends no notification: the stop's own answer closes its row.

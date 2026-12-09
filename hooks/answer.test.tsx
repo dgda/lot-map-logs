@@ -205,7 +205,7 @@ function engine(on: On, haiku: (prompt: string) => unknown = () => ({ isAnswered
     asked.push(e.prompt)
     return { value: haiku(e.prompt) } as never
   })
-  on('tool.call', (_, e) => (e.tool === 'TaskCreate' ? { result: { task: { id: '7', subject: 'x' } } } : { result: {} }) as never)
+  on('tool.call', (_, e) => (e.tool === 'TaskCreate' ? { result: { task: { id: '7', subject: 'x' } } } : (e as unknown as { run_in_background?: boolean }).run_in_background === true ? { result: { backgroundTaskId: 'bg9' } } : { result: {} }) as never)
   on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
   on('turn.complete', () => ({ text: '' }))
   return { at: (ms: number) => (now = ms), kept, asked, opened, commands }
@@ -574,4 +574,85 @@ test('a new user\'s first session, with no options set and an empty store, has e
   pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await pane.find({ type: 'Text', text: /learning from 1 past answer/ })).toBeDefined()
   await pane.unmount()
+})
+
+test('found by the sweep: todos marked done at the start give no pace, and all todos done leave a wrap-up, never nothing', () => {
+  const learned = learn([...HISTORY, ...Array.from({ length: 4 }, () => rec(['fix'], 120_000, { todos: 4 }))])
+  const run = newRun(0, '/work/solo')
+  run.kinds = ['fix']
+  run.kindsFrom = 'haiku'
+  const all = (done: number) => new Map(Array.from({ length: 4 }, (_, i) => [`w${i}`, i < done ? ('completed' as const) : ('pending' as const)]))
+  // Two of four marked done at once, at the start: the usual pace per todo stands in.
+  setTodos(run, all(2), 0)
+  const early = estimateOf(run, 0, learned, [])
+  expect(early.state).toBe('estimate')
+  expect(early.hiMs).toBeGreaterThan(0)
+  // All four done, the answer still being written.
+  setTodos(run, all(4), 100_000)
+  const wrap = estimateOf(run, 101_000, learned, [])
+  expect(wrap.state).toBe('estimate')
+  expect(wrap.loMs).toBeGreaterThan(0)
+  expect(wrap.hiMs).toBeLessThan(60_000)
+})
+
+test('found by the sweep: a pipeline run past where its course usually ends falls back to the kind\'s own times', () => {
+  const stages = [{ key: 'skill:pr:self-review', atMs: 0 }, { key: 'agent:pr:verifier', atMs: 60_000 }, { key: 'skill:pr:show-item', atMs: 90_000 }]
+  const learned = learn(Array.from({ length: 4 }, () => rec(['pipeline'], 100_000, { pipeline: 'skill:pr:self-review', stages })))
+  const run = newRun(0, '/work/solo')
+  run.kinds = ['pipeline']
+  run.kindsFrom = 'command'
+  run.pipeline = 'skill:pr:self-review'
+  reach(run, 'skill:pr:self-review', 0)
+  reach(run, 'agent:pr:verifier', 60_000)
+  const est = estimateOf(run, 400_000, learned, [])
+  expect(est.state).toBe('long')
+  expect(est.stage).toEqual({ at: 2, of: 3 })
+})
+
+// ---- background tasks ---------------------------------------------------------------------------
+
+test('a background task is no part of the least the answer still needs: a dev server\'s two hours hold nothing up', () => {
+  const dev = { id: 'd', station: 'shell', label: 'Start the dev server', from: 'core', startedAt: 0, status: 'run', key: 'npm run dev', expectedMs: 7_200_000, task: 'bg1' } as const
+  const step = { id: 's', station: 'model', label: 'opus 5.5 · step 2', from: 'core', startedAt: 0, status: 'run', key: 'step:opus 5.5', expectedMs: 9_000 } as const
+  expect(runningOf([dev, step], 3_000)).toEqual([{ expectedMs: 9_000, elapsedMs: 3_000 }])
+})
+
+test('once the answer is done, its background tasks still running are said where the time would be', () => {
+  const done = answerLines(undefined, { tookMs: 12_000, activeMs: 12_000 }, undefined, learn([]), t, { background: 2 })
+  expect(done.elapsed).toBe('2 background tasks running')
+  expect(answerLines(undefined, undefined, undefined, learn([]), t, { background: 1 }).elapsed).toBe('1 background task running')
+})
+
+test('a low end of a few seconds is left out: the high end alone', () => {
+  const run = newRun(0, '/work/solo')
+  run.kindsFrom = 'haiku'
+  expect(answerLines(run, undefined, { state: 'estimate', activeMs: 150_000, elapsedMs: 150_000, loMs: 800, hiMs: 14_000, basis: 'kind' }, learn([]), t).status).toBe('about 15 s left')
+})
+
+test('"run the tests and tell me" is one answer: a background task of the last answer reporting back reopens it, and it is kept once, to the end of the follow-up', async ($, on) => {
+  const e = engine(on)
+  await $.session.start({ cwd: '/work/solo', surface: 'desktop', isInteractive: true })
+  await $.turn.start({ text: 'run the tests and tell me how they went', turnId: 't1' } as never)
+  await settle()
+  await $.tool.call({ tool: 'Bash', command: 'npm test', description: 'Run the tests', run_in_background: true } as never)
+  e.at(1_012_000)
+  await $.turn.complete({ answer: 'started', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
+  expect((e.kept.get('answerHistory') as AnswerRecord[]).length).toBe(1)
+  let ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^1 background task running$/ })).toBeDefined()
+  await ui.unmount()
+  e.at(1_080_000)
+  await $.turn.start({ text: `<task-notification>\n<task-id>bg9</task-id>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>`, turnId: 't2' } as never)
+  ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^1:20 elapsed/ })).toBeDefined()
+  await ui.unmount()
+  e.at(1_095_000)
+  await $.turn.complete({ answer: 'all pass', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' } as never)
+  const kept = e.kept.get('answerHistory') as AnswerRecord[]
+  expect(kept.length).toBe(1)
+  expect(kept[0]?.ms).toBe(95_000)
+  // A task of an older answer reopens nothing.
+  await $.turn.start({ text: `<task-notification>\n<task-id>bg9</task-id>\n<status>completed</status>\n</task-notification>`, turnId: 't3' } as never)
+  await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't3', reason: 'answer' } as never)
+  expect((e.kept.get('answerHistory') as AnswerRecord[]).length).toBe(1)
 })
