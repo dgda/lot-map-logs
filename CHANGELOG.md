@@ -2,6 +2,11 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.15.0-logs.2 (2026-12-09)
+
+- While Haiku is still reading a message the answer progress pane says `reading the message…`, and the answer's first estimate is fixed only once its kinds are known. Before, a first estimate taken from every answer could be fixed before Haiku answered, and an answer scored against it.
+- A model step running has a bar of its own on the answer progress head, beside subagents and commands, against its model's usual step, and counts toward the least the answer still needs.
+
 ## 0.15.0-logs.1 (2026-12-09)
 
 - An answer progress pane, opened beside the map at a session's start and with `/lot-map-progress`: how long the answer to your message will take, subagents and all, as a range of time left over a bar, with the newest rows under it. It rests on Claude's todo list first, then a pipeline's stages, then how long messages of the same kind took before, in the same project and then any; calls running now set the least it can be. Time waiting on you does not count.

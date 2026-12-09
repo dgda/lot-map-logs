@@ -332,7 +332,9 @@ export function estimateOf(run: Run, now: number, learned: Learned, running: rea
   // The least still to come: the calls running now, each against its usual time. Subagents run side by side, so the
   // longest one, not their sum.
   const floor = Math.max(0, ...running.map(r => (r.expectedMs !== undefined ? r.expectedMs - r.elapsedMs : 0)))
-  const prior = priorOf(learned, run)
+  // While the message is still being read, nothing like it is known yet: no starting estimate, rather than one of
+  // every answer that would stand for the kinds the message turns out to ask for.
+  const prior = run.kindsFrom === 'pending' ? undefined : priorOf(learned, run)
   let lo: number | undefined
   let hi: number | undefined
   let basis: Estimate['basis']
@@ -450,6 +452,6 @@ export const live: { run?: Run; ended?: Ended; history: AnswerRecord[]; learned:
 
 /** Fixes the answer's first estimate, of its whole working time, the first time it has one: what accuracy is judged on. */
 export function noteFirstEstimate(run: Run, est: Estimate): void {
-  if (run.est !== undefined || est.state !== 'estimate' || est.loMs === undefined || est.hiMs === undefined) return
+  if (run.est !== undefined || run.kindsFrom === 'pending' || est.state !== 'estimate' || est.loMs === undefined || est.hiMs === undefined) return
   run.est = [est.activeMs + est.loMs, est.activeMs + est.hiMs]
 }

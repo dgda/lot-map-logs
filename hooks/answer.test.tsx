@@ -2,9 +2,9 @@ import { expect, test } from 'claude-code/testing'
 
 import type { On } from 'claude-code'
 
-import { estimateOf, kindCosts, learn, newRun, priorOf, projectOf, recordFrom, recordOf, setTodos, reach } from './answer'
+import { estimateOf, kindCosts, learn, newRun, noteFirstEstimate, priorOf, projectOf, recordFrom, recordOf, setTodos, reach } from './answer'
 import type { AnswerRecord, Kind } from './answer'
-import { answerLines, spanOf } from './answer-view'
+import { answerLines, runningOf, spanOf } from './answer-view'
 import { commandOf, kindsByWords, kindsFromReply } from './kinds'
 import { spendMeter, usdText } from './spend'
 import { stringsFor } from './text'
@@ -445,4 +445,29 @@ test('with answerPane off the map pane has no such button', { options: { answerP
   const ui = await $.ui.mount({ ...PANE, requestId: 'lot-map', surface: 'desktop' })
   expect((await ui.findAll({ type: 'Button' })).some(b => b.props.key === 'open-answer')).toBe(false)
   await ui.unmount()
+})
+
+test('while the message is still being read there is no estimate, and none is fixed as the first', () => {
+  const run = newRun(0, '/work/solo')
+  const learned = learn(HISTORY)
+  const est = estimateOf(run, 2_000, learned, [])
+  expect(est.state).toBe('learning')
+  expect(answerLines(run, undefined, est, learned, t).status).toBe('reading the message…')
+  noteFirstEstimate(run, { state: 'estimate', activeMs: 2_000, elapsedMs: 2_000, loMs: 10_000, hiMs: 20_000 })
+  expect(run.est).toBeUndefined()
+  run.kinds = ['review']
+  run.kindsFrom = 'haiku'
+  const read = estimateOf(run, 2_000, learned, [])
+  expect(read.state).toBe('estimate')
+  noteFirstEstimate(run, read)
+  expect(run.est?.[0]).toBeGreaterThan(400_000)
+})
+
+test('a model step running has a bar of its own on the head, and counts toward the least still to come', () => {
+  const step = { id: 's', station: 'model', label: 'opus 5.5 · step 3', from: 'core', startedAt: 0, status: 'run', key: 'step:opus 5.5', expectedMs: 12_000 } as const
+  const message = { id: 'm', station: 'you', label: 'new message', from: 'inbound', startedAt: 0, status: 'run', key: 'turn', expectedMs: 99_000 } as const
+  expect(runningOf([step, message], 4_000)).toEqual([{ expectedMs: 12_000, elapsedMs: 4_000 }])
+  const run = newRun(0, '/work/solo')
+  run.kindsFrom = 'words'
+  expect(estimateOf(run, 4_000, learn([]), runningOf([step], 4_000)).loMs).toBe(8_000)
 })

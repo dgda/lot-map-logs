@@ -29,10 +29,10 @@ export function spanOf(ms: number): string {
   return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`
 }
 
-/** The calls running now that the estimate counts on: any with a usual time, but model steps and messages. */
+/** The calls running now that the estimate counts on: any with a usual time, model steps among them; not messages. */
 export function runningOf(entries: readonly Entry[], now: number): Running[] {
   return entries
-    .filter(x => x.status === 'run' && x.key !== undefined && x.station !== 'model' && x.station !== 'you')
+    .filter(x => x.status === 'run' && x.key !== undefined && x.station !== 'you')
     .map(x => ({ ...(x.expectedMs !== undefined ? { expectedMs: x.expectedMs } : {}), elapsedMs: Math.max(0, now - x.startedAt) }))
 }
 
@@ -209,8 +209,8 @@ export async function drawAnswerHead($: EngineInterface, e: PaneInput, setup: Se
       </Box>,
     )
   }
-  // A bar for each long call running: subagents side by side, a command, a skill, against their usual times.
-  const long = entries.filter(x => x.status === 'run' && x.key !== undefined && x.station !== 'model' && x.station !== 'you').slice(-RUNNING_BARS)
+  // A bar for each call running: model steps, subagents side by side, a command, a skill, against their usual times.
+  const long = entries.filter(x => x.status === 'run' && x.key !== undefined && x.station !== 'you').slice(-RUNNING_BARS)
   if (long.length > 0) {
     const { Svg } = isTerminal ? { Svg: undefined } : $.ui.resolve(e)
     head.push(
