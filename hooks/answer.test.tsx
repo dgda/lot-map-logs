@@ -4,7 +4,7 @@ import type { On } from 'claude-code'
 
 import { estimateOf, kindCosts, learn, newRun, noteFirstEstimate, priorOf, projectOf, recordFrom, recordOf, setTodos, reach } from './answer'
 import type { AnswerRecord, Kind } from './answer'
-import { answerLines, runningOf, spanOf } from './answer-view'
+import { answerBar, answerLines, runningOf, spanOf } from './answer-view'
 import { commandOf, kindsByWords, kindsFromReply } from './kinds'
 import { spendMeter, usdText } from './spend'
 import { stringsFor } from './text'
@@ -470,4 +470,18 @@ test('a model step running has a bar of its own on the head, and counts toward t
   const run = newRun(0, '/work/solo')
   run.kindsFrom = 'words'
   expect(estimateOf(run, 4_000, learn([]), runningOf([step], 4_000)).loMs).toBe(8_000)
+})
+
+test('with no answer running the bar is an empty dashed track that stands still, unlike the glide of a message being read', () => {
+  const ink = { theme: 'dark' as const, colors: {}, motion: 'full' as const }
+  const idle = answerLines(undefined, undefined, undefined, learn([]), t)
+  expect(idle.status).toBe('No answer running. Send a message to start one.')
+  expect(idle.bar.tone).toBe('idle')
+  const still = answerBar(idle.bar, ink)
+  expect(still).toContain('stroke-dasharray')
+  expect(still).not.toContain('<animate')
+  const run = newRun(0, '/work/solo')
+  const reading = answerLines(run, undefined, estimateOf(run, 1_000, learn([]), []), learn([]), t)
+  expect(reading.status).toBe('reading the message…')
+  expect(answerBar(reading.bar, ink)).toContain('<animate')
 })

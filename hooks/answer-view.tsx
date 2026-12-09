@@ -60,7 +60,7 @@ export type AnswerLines = {
   /** A rate-limit window nearly full, or nothing. */
   limit: string
   /** Where the bar's fill ends and its band of what is left starts and ends, 0 to 1 of the bar; tone of the fill. */
-  bar: { done: number; from: number; to: number; tone: 'run' | 'long' | 'wait' | 'done' | 'none' }
+  bar: { done: number; from: number; to: number; tone: 'run' | 'long' | 'wait' | 'done' | 'none' | 'idle' }
 }
 
 function accuracyOf(learned: Learned, t: Strings): string {
@@ -80,7 +80,7 @@ export function answerLines(run: Run | undefined, ended: Ended | undefined, est:
   const limit = fullest !== undefined && fullest.percentUsed >= LIMIT_SHOWN ? t.answer.limit(fullest.kind.replace(/_/g, ' '), Math.round(fullest.percentUsed)) : ''
   const mark = money.isUnknownPrice === true ? '≈' : ''
   if (run === undefined || est === undefined) {
-    if (ended === undefined) return { status: t.answer.idle, elapsed: '', basis: '', accuracy, cost: '', limit, bar: { done: 0, from: 0, to: 0, tone: 'none' } }
+    if (ended === undefined) return { status: t.answer.idle, elapsed: '', basis: '', accuracy, cost: '', limit, bar: { done: 0, from: 0, to: 0, tone: 'idle' } }
     const was = ended.est !== undefined ? `${t.answer.estimateWas(spanOf(ended.est[0]), spanOf(ended.est[1]))} ${ended.isHit === true ? '✓' : '✗'}` : t.answer.noEstimate
     const cost = ended.usd !== undefined ? `${mark}${usdText(ended.usd)} ${t.answer.est}` : ''
     return { status: t.answer.doneIn(clockOf(ended.tookMs)), elapsed: '', basis: was, accuracy, cost, limit, bar: { done: 1, from: 1, to: 1, tone: 'done' } }
@@ -138,7 +138,11 @@ export function answerBar(bar: AnswerLines['bar'], setup: Pick<Setup, 'theme' | 
   const rect = (x: number, w: number, fill: string, opacity = 1): string =>
     w <= 0 ? '' : `<rect x="${n1(x)}" y="${AY}" width="${n1(Math.max(w, AT))}" height="${AT}" rx="${r}" fill="${fill}"${opacity < 1 ? ` opacity="${opacity}"` : ''}/>`
   let body = `<rect x="0" y="${AY}" width="${AW}" height="${AT}" rx="${r}" fill="${k.track}"/>`
-  if (bar.tone === 'none') {
+  if (bar.tone === 'idle') {
+    // Nothing running: an empty track, outlined and dashed, that stands still. Unlike the glide of an answer whose
+    // message is still being read, it says there is nothing to wait for.
+    body = `<rect x=".5" y="${AY + 0.5}" width="${AW - 1}" height="${AT - 1}" rx="${r}" fill="none" stroke="${k.sub}" stroke-width="1" stroke-dasharray="3 4" opacity=".55"/>`
+  } else if (bar.tone === 'none') {
     const w = AW * 0.2
     const glide = setup.motion === 'reduced' ? '' : `<animate attributeName="x" values="0;${n1(AW - w)};0" dur="4s" repeatCount="indefinite" calcMode="spline" keySplines=".45 0 .55 1;.45 0 .55 1"/>`
     body += `<rect x="0" y="${AY}" width="${n1(w)}" height="${AT}" rx="${r}" fill="${k.sub}" opacity=".5">${glide}</rect>`
@@ -173,7 +177,7 @@ export async function drawAnswerHead($: EngineInterface, e: PaneInput, setup: Se
     </Box>,
   ]
   if (isTerminal) {
-    const filled = lines.bar.tone === 'none' ? '' : barOf(lines.bar.done, 30)
+    const filled = lines.bar.tone === 'none' || lines.bar.tone === 'idle' ? '' : barOf(lines.bar.done, 30)
     if (filled !== '') head.push(<Text key="answer-bar" mono color={lines.bar.tone === 'long' ? 'warning' : 'ide'}>{filled}</Text>)
   } else {
     const { Svg } = $.ui.resolve(e)

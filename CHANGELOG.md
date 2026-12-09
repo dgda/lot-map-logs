@@ -2,6 +2,10 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.15.0-logs.3 (2026-12-09)
+
+- With no answer running, the answer progress bar is an empty dashed track that stands still, instead of the gliding segment that reads as something loading. The glide is kept for a message still being read.
+
 ## 0.15.0-logs.2 (2026-12-09)
 
 - While Haiku is still reading a message the answer progress pane says `reading the message…`, and the answer's first estimate is fixed only once its kinds are known. Before, a first estimate taken from every answer could be fixed before Haiku answered, and an answer scored against it.
