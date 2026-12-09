@@ -28,7 +28,11 @@ export type Entry = {
   key?: string
   /** How long the same took the last times, in ms, when it ran before: what the row's progress fills against. */
   expectedMs?: number
-  /** Closed by an interrupted turn: it neither failed nor finished. */
+  /** The shortest and longest of those times, how many there were, and whether they were in this project. */
+  usual?: { lo: number; hi: number; n: number; isHere: boolean }
+  /** A background task whose kind keeps running until stopped, a server or a watcher: no end to expect. */
+  openEnded?: boolean
+  /** Closed by an interrupted turn, or a background task stopped by hand: it neither failed nor finished. */
   stopped?: boolean
   /** A failed shell command's exit code, when its answer said it. */
   exitCode?: number

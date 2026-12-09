@@ -4,7 +4,10 @@ import type { On } from 'claude-code'
 
 import { estimateOf, kindCosts, learn, newRun, noteFirstEstimate, priorOf, projectOf, recordFrom, recordOf, setTodos, reach } from './answer'
 import type { AnswerRecord, Kind } from './answer'
-import { answerBar, answerLines, recentOf, runningOf, spanOf } from './answer-view'
+import { ENDED_SHOWN_MS, answerBar, callsOf, answerLines, recentOf, runningOf, spanOf, taskLines, tasksOf } from './answer-view'
+import type { Entry } from '../types'
+import { taskNotice } from './feed'
+import { isOpenEndedBy } from './progress'
 import { commandOf, kindsByWords, kindsFromReply } from './kinds'
 import { spendMeter, usdText } from './spend'
 import { stringsFor } from './text'
@@ -205,12 +208,19 @@ function engine(on: On, haiku: (prompt: string) => unknown = () => ({ isAnswered
     asked.push(e.prompt)
     return { value: haiku(e.prompt) } as never
   })
-  on('tool.call', (_, e) => (e.tool === 'TaskCreate' ? { result: { task: { id: '7', subject: 'x' } } } : (e as unknown as { run_in_background?: boolean }).run_in_background === true ? { result: { backgroundTaskId: 'bg9' } } : { result: {} }) as never)
+  on('tool.call', (_, e) => {
+    const input = e as unknown as { run_in_background?: boolean; task_id?: string }
+    if (e.tool === 'TaskCreate') return { result: { task: { id: '7', subject: 'x' } } } as never
+    if (e.tool === 'TaskStop') return { result: { message: 'stopped', task_id: input.task_id, task_type: 'local_bash' } } as never
+    if (input.run_in_background === true) return { result: e.tool === 'Agent' ? { status: 'async_launched', agentId: 'ag1' } : { backgroundTaskId: 'bg9' } } as never
+    return { result: {} } as never
+  })
   on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
   on('turn.complete', () => ({ text: '' }))
   return { at: (ms: number) => (now = ms), kept, asked, opened, commands }
 }
 
+declare const console: { log: (s: string) => void }
 declare const setTimeout: (run: () => void, ms: number) => unknown
 /** Lets the classification started by a message, which the message does not wait for, finish. */
 const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0))
@@ -617,10 +627,107 @@ test('a background task is no part of the least the answer still needs: a dev se
   expect(runningOf([dev, step], 3_000)).toEqual([{ expectedMs: 9_000, elapsedMs: 3_000 }])
 })
 
-test('once the answer is done, its background tasks still running are said where the time would be', () => {
-  const done = answerLines(undefined, { tookMs: 12_000, activeMs: 12_000 }, undefined, learn([]), t, { background: 2 })
-  expect(done.elapsed).toBe('2 background tasks running')
-  expect(answerLines(undefined, undefined, undefined, learn([]), t, { background: 1 }).elapsed).toBe('1 background task running')
+test('an answer that replied while its tasks still run is not judged yet: it says it replied, and what it waits on', () => {
+  const ended = { tookMs: 12_000, activeMs: 12_000, est: [600_000, 900_000] as [number, number], isHit: false }
+  const replied = answerLines(undefined, ended, undefined, learn([]), t, { pending: 2 })
+  expect(replied.status).toBe('replied in 0:12')
+  expect(replied.basis).toBe('2 background tasks running')
+  expect(replied.bar.tone).toBe('wait')
+  // Once they reported back with no follow-up, it is judged as before.
+  const done = answerLines(undefined, ended, undefined, learn([]), t, { pending: 0 })
+  expect(done.status).toBe('done in 0:12')
+  expect(done.basis).toContain('✗')
+})
+
+const task = (more: Partial<Entry>): Entry => ({ id: 'b1', station: 'shell', label: 'Run the tests', from: 'core', startedAt: 0, status: 'run', key: 'npm test', task: 'bg1', ...more })
+
+test('the answer waits on its own background tasks of a kind that ends, never on a server, another answer\'s task, or the wait for it', () => {
+  const tests = task({ expectedMs: 1_800_000 })
+  const dev = task({ id: 'b2', key: 'npm run dev', task: 'bg2', expectedMs: 7_200_000, openEnded: true })
+  const older = task({ id: 'b3', task: 'bg0', expectedMs: 3_600_000 })
+  const monitor: Entry = { id: 'm', station: 'shell', label: 'Wait', from: 'core', startedAt: 0, status: 'run', key: 'tool:Monitor', expectedMs: 9_999_000 }
+  const step: Entry = { id: 's', station: 'model', label: 'step', from: 'core', startedAt: 0, status: 'run', key: 'step:opus 5.5', expectedMs: 9_000 }
+  expect(runningOf([tests, dev, older, monitor, step], 60_000, ['bg1', 'bg2'])).toEqual([
+    { expectedMs: 1_800_000, elapsedMs: 60_000 },
+    { expectedMs: 9_000, elapsedMs: 60_000 },
+  ])
+  // A Terminal panel command reports back to no one: the answer does not wait on it.
+  expect(runningOf([task({ task: 'terminal:t7', expectedMs: 420_000 }), step], 60_000, ['terminal:t7'])).toEqual([{ expectedMs: 9_000, elapsedMs: 60_000 }])
+  // With no task of its own running, a wait is a call like any other.
+  expect(runningOf([monitor, step], 60_000, [])).toEqual([
+    { expectedMs: 9_999_000, elapsedMs: 60_000 },
+    { expectedMs: 9_000, elapsedMs: 60_000 },
+  ])
+  // A thirty-minute suite holds the estimate up: at least the 29 minutes it has left.
+  const run = newRun(0, '/work/solo')
+  run.kindsFrom = 'haiku'
+  run.kinds = ['test']
+  const est = estimateOf(run, 60_000, learn(HISTORY), runningOf([tests], 60_000, ['bg1']))
+  expect(est.loMs).toBeGreaterThanOrEqual(1_740_000)
+})
+
+test('a long background task has a bar like the answer\'s: time left against its usual time in this project, past it, failed, done', () => {
+  const usual = { lo: 1_680_000, hi: 2_040_000, n: 5, isHere: true }
+  const running = taskLines(task({ expectedMs: 1_800_000, usual }), [], 480_000, t, 'solo')
+  expect(running.status).toBe('about 22 min left')
+  expect(running.basis).toBe('usual 28–34 min in solo')
+  expect(running.elapsed).toBe('8:00')
+  expect(running.isLong).toBe(true)
+  expect(running.bar.tone).toBe('run')
+  expect(Math.round((running.bar.done ?? 0) * 1000)).toBe(Math.round((480_000 / 2_040_000) * 1000))
+  // Learned in other projects only: the usual time, with no folder.
+  expect(taskLines(task({ expectedMs: 1_800_000, usual: { ...usual, isHere: false } }), [], 480_000, t, 'solo').basis).toBe('usual 28–34 min')
+  // Past it: short of full until it reports back, a line where the usual time fell, the rest in the second colour.
+  const past = taskLines(task({ expectedMs: 1_920_000, usual }), [], 2_160_000, t, 'solo')
+  expect(past.status).toBe('4 min past usual')
+  expect(past.bar.tone).toBe('long')
+  expect(past.bar.done).toBeLessThan(1)
+  expect(Math.round((past.bar.estimatedAt ?? 0) * 1000)).toBe(Math.round(((1_920_000 / 2_160_000) * 0.97) * 1000))
+  const failed = taskLines(task({ expectedMs: 1_800_000, status: 'err', endedAt: 720_000 }), [], 725_000, t, 'solo')
+  expect(failed.status).toBe('failed after 12:00')
+  expect(failed.isFailed).toBe(true)
+  expect(failed.bar.tone).toBe('err')
+  const done = taskLines(task({ expectedMs: 1_800_000, status: 'ok', endedAt: 1_860_000 }), [], 1_865_000, t, 'solo')
+  expect(done.status).toBe('done in 31:00')
+  expect(done.bar.tone).toBe('done')
+  expect(Math.round((done.bar.estimatedAt ?? 0) * 1000)).toBe(Math.round((1_800_000 / 1_860_000) * 1000))
+})
+
+test('a first run says it is learning, with a gliding bar; a server says it keeps running, with a still one, and no time left', () => {
+  const first = taskLines(task({}), [], 90_000, t, 'solo')
+  expect(first.status).toBe('running now')
+  expect(first.basis).toBe('first run, learning its time')
+  expect(first.bar.tone).toBe('none')
+  expect(first.isLong).toBe(true)
+  expect(taskLines(task({}), [], 20_000, t, 'solo').isLong).toBe(false)
+  const dev = taskLines(task({ key: 'npm run dev', expectedMs: 7_200_000, openEnded: true }), [], 4_320_000, t, 'solo')
+  expect(dev.status).toBe('running now')
+  expect(dev.elapsed).toBe('1:12:00')
+  expect(dev.basis).toBe('keeps running, no end expected')
+  expect(dev.bar.tone).toBe('idle')
+  // A subagent in the background says which step it is at.
+  const agent = task({ station: 'agents', key: 'agent:Explore', task: 'ag1', expectedMs: 300_000, usual: { lo: 240_000, hi: 360_000, n: 3, isHere: true } })
+  const steps: Entry[] = [1, 2, 3].map(i => ({ id: `s${i}`, station: 'model', label: 'x', from: 'agents', startedAt: i, status: 'ok', agentId: 'ag1' }))
+  expect(taskLines(agent, steps, 100_000, t, 'solo').basis).toBe('subagent · step 3 · usual 4–6 min in solo')
+})
+
+test('three background tasks are shown, the rest counted; one that ended shows how for a few seconds, one stopped by hand not at all', () => {
+  const five = [1, 2, 3, 4, 5].map(i => task({ id: `b${i}`, task: `bg${i}`, startedAt: i }))
+  expect(tasksOf(five, 10_000).shown.map(x => x.id)).toEqual(['b1', 'b2', 'b3'])
+  expect(tasksOf(five, 10_000).more).toBe(2)
+  const ended = task({ id: 'e', status: 'ok', endedAt: 100_000 })
+  const stopped = task({ id: 's', status: 'ok', endedAt: 100_000, stopped: true })
+  expect(tasksOf([ended, stopped], 100_000 + ENDED_SHOWN_MS).shown.map(x => x.id)).toEqual(['e'])
+  expect(tasksOf([ended, stopped], 100_001 + ENDED_SHOWN_MS).shown).toEqual([])
+})
+
+test('a server is told from a test suite by its words until its tasks have ended, then by how they ended', () => {
+  expect(isOpenEndedBy('npm run dev', undefined)).toBe(true)
+  expect(isOpenEndedBy('docker compose up', undefined)).toBe(true)
+  expect(isOpenEndedBy('npm test', undefined)).toBe(false)
+  expect(isOpenEndedBy('npm run dev', ['done', 'done'])).toBe(false)
+  expect(isOpenEndedBy('npm test', ['stop', 'stop', 'done'])).toBe(true)
+  expect(taskNotice('<task-notification>\n<task-id>bg1</task-id>\n<status>killed</status>\n</task-notification>')).toEqual({ id: 'bg1', status: 'ok', stopped: true })
 })
 
 test('a low end of a few seconds is left out: the high end alone', () => {
@@ -656,3 +763,125 @@ test('"run the tests and tell me" is one answer: a background task of the last a
   await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't3', reason: 'answer' } as never)
   expect((e.kept.get('answerHistory') as AnswerRecord[]).length).toBe(1)
 })
+
+test('command times are kept per project: a thirty-minute suite here, twenty seconds elsewhere, and the pane says so', async ($, on) => {
+  const e = engine(on)
+  on('prompt.submit', (_, x) => ({ text: x.text }) as never)
+  on('session.info', () => ({ value: { state: { status: 'busy' } } }) as never)
+  // Twenty seconds in another project, thirty minutes in this one.
+  e.kept.set('shellDurations', { 'npm test': [20_000, 21_000, 1_800_000], [`npm test@${OTHER}`]: [20_000, 21_000], [`npm test@${SOLO}`]: [1_740_000, 1_800_000, 1_860_000] })
+  await $.session.start({ cwd: '/work/solo', surface: 'desktop', isInteractive: true })
+  await $.turn.start({ text: 'run the full suite and tell me', turnId: 't1' } as never)
+  await settle()
+  await $.tool.call({ tool: 'Bash', command: 'npm test', description: 'Run the tests', run_in_background: true } as never)
+  e.at(1_480_000)
+  let ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^Run the tests · about 22 min left$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^usual 29–31 min in solo$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^── background ──$/ })).toBeDefined()
+  // The answer's own estimate waits on it.
+  expect(await ui.find({ type: 'Text', text: /left$|more$/ })).toBeDefined()
+  const status = (await ui.find({ key: 'answer-status' } as never))?.text ?? ''
+  expect(status).toMatch(/2[0-9] min/)
+  await ui.unmount()
+  // Replied while it runs: not judged yet, and the card stays.
+  e.at(1_490_000)
+  await $.turn.complete({ answer: 'started', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
+  ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^replied in 8:10$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Run the tests · about 22 min left$/ })).toBeDefined()
+  await ui.unmount()
+  // It ends, reports back, and its time is kept here and everywhere.
+  e.at(2_900_000)
+  await $.prompt.submit({ text: '<task-notification>\n<task-id>bg9</task-id>\n<status>completed</status>\n</task-notification>', origin: { kind: 'task-notification' } } as never)
+  ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^Run the tests · done in 31:40$/ })).toBeDefined()
+  await ui.unmount()
+  const durations = e.kept.get('shellDurations') as Record<string, number[]>
+  expect(durations[`npm test@${SOLO}`]?.at(-1)).toBe(1_900_000)
+  expect(durations[`npm test@${OTHER}`]).toEqual([20_000, 21_000])
+  expect((e.kept.get('taskEnds') as Record<string, string[]>)['npm test']).toEqual(['done'])
+})
+
+test('a dev server stopped by hand keeps no time, and teaches that its kind keeps running', async ($, on) => {
+  const e = engine(on)
+  await $.session.start({ cwd: '/work/solo', surface: 'desktop', isInteractive: true })
+  await $.turn.start({ text: 'start the app', turnId: 't1' } as never)
+  await settle()
+  await $.tool.call({ tool: 'Bash', command: 'make app', description: 'Start the app', run_in_background: true } as never)
+  e.at(1_200_000)
+  let ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^Start the app · running now$/ })).toBeDefined()
+  await ui.unmount()
+  await $.tool.call({ tool: 'TaskStop', task_id: 'bg9' } as never)
+  ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^Start the app/ })).toBeUndefined()
+  await ui.unmount()
+  expect((e.kept.get('shellDurations') as Record<string, number[]> | undefined)?.['make app']).toBeUndefined()
+  expect((e.kept.get('taskEnds') as Record<string, string[]>)['make app']).toEqual(['stop'])
+})
+
+test('calls past the four with a bar are counted, and a background subagent\'s steps stay under its own bar', () => {
+  const call = (i: number, more: Partial<Entry> = {}): Entry => ({ id: `c${i}`, station: 'shell', label: `lint ${i}`, from: 'core', startedAt: i, status: 'run', key: 'npm run lint', ...more })
+  const agent = call(9, { station: 'agents', key: 'agent:Explore', task: 'ag1' })
+  const step = call(10, { station: 'model', key: 'step:haiku', agentId: 'ag1', from: 'agents' })
+  const own = call(11, { station: 'model', key: 'step:haiku', agentId: 'ag2', from: 'agents' })
+  const calls = callsOf([...[1, 2, 3, 4, 5].map(i => call(i)), agent, step, own])
+  expect(calls.shown.map(x => x.id)).toEqual(['c3', 'c4', 'c5', 'c11'])
+  expect(calls.more).toBe(2)
+  expect(t.answer.moreRunning(calls.more)).toBe('+2 more running')
+})
+
+test('a subagent sent to the background has its own bar under the calls, and its row in the log', async ($, on) => {
+  const e = engine(on)
+  await $.session.start({ cwd: '/work/solo', surface: 'desktop', isInteractive: true })
+  await $.turn.start({ text: 'map the repo in the background', turnId: 't1' } as never)
+  await settle()
+  await $.tool.call({ tool: 'Agent', subagent_type: 'Explore', description: 'Map the repo', prompt: 'x', run_in_background: true } as never)
+  e.at(1_070_000)
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^Map the repo · running now$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^subagent · first run, learning its time$/ })).toBeDefined()
+  expect((await ui.findAll({ type: 'Box' })).some(b => /^answer-run-/.test(String(b.props.key ?? '')))).toBe(false)
+  await ui.unmount()
+  // Its loop ends: its row closes as a task's does, and its time is kept for the next run.
+  await $.turn.complete({ answer: 'mapped', durationMs: 1, isAborted: false, turnId: 'a', reason: 'answer', agentId: 'ag1' } as never)
+  expect((e.kept.get('shellDurations') as Record<string, number[]>)['agent:Explore']).toEqual([70_000])
+})
+
+test('background cards draw on every surface, in every language', async ($, on) => {
+  const e = engine(on)
+  e.kept.set('shellDurations', { [`npm test@${SOLO}`]: [1_740_000, 1_800_000, 1_860_000] })
+  await $.session.start({ cwd: '/work/solo', surface: 'desktop', isInteractive: true })
+  await $.turn.start({ text: 'run the suite', turnId: 't1' } as never)
+  await settle()
+  await $.tool.call({ tool: 'Bash', command: 'npm test', description: 'Run the tests', run_in_background: true } as never)
+  await $.tool.call({ tool: 'Bash', command: 'npm run dev', description: 'Start the dev server', run_in_background: true } as never)
+  e.at(1_480_000)
+  for (const surface of ['desktop', 'terminal', 'vscode', 'mobile'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect(await ui.find({ type: 'Text', text: /^Run the tests · about 22 min left$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^Start the dev server · running now$/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^keeps running, no end expected$/ })).toBeDefined()
+    await ui.unmount()
+  }
+})
+
+for (const language of ['ru', 'es', 'fr', 'de', 'it', 'pt', 'vi']) {
+  test(`background cards in ${language} say nothing in English and nothing undefined`, { options: { language } }, async ($, on) => {
+    const e = engine(on)
+    e.kept.set('shellDurations', { [`npm test@${SOLO}`]: [1_740_000, 1_800_000, 1_860_000] })
+    await $.session.start({ cwd: '/work/solo', surface: 'desktop', isInteractive: true })
+    await $.turn.start({ text: 'run the suite', turnId: 't1' } as never)
+    await settle()
+    await $.tool.call({ tool: 'Bash', command: 'npm test', description: 'Run the tests', run_in_background: true } as never)
+    await $.tool.call({ tool: 'Bash', command: 'npm run dev', description: 'Start the dev server', run_in_background: true } as never)
+    e.at(1_480_000)
+    const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+    const texts = (await ui.findAll({ type: 'Text' })).map(x => x.text ?? '').join('\n')
+    // Italian says "in background" itself.
+    expect(texts).not.toMatch(language === 'it' ? /undefined|NaN|about \d|left$|keeps running|past usual|first run/ : /undefined|NaN|about \d|left$|keeps running|past usual|first run|in background/)
+    expect(texts).toContain('Run the tests · ')
+    await ui.unmount()
+  })
+}

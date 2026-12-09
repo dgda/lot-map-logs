@@ -281,6 +281,8 @@ export type Run = {
   usdAtStart?: number
   /** The background tasks it started, by id: one reporting back after the answer reopens it. */
   tasks: string[]
+  /** Its working time when a task's report reopened it: from there on, what is left is a follow-up's wrap-up. */
+  reopenedAt?: number
 }
 
 export function newRun(startedAt: number, cwd: string): Run {
@@ -309,8 +311,13 @@ export function reach(run: Run, key: string, now: number): void {
   run.stages.push({ key, atMs: activeNow(run, now) })
 }
 
+/** How long a follow-up on a task's report usually takes, before anything says otherwise. */
+const FOLLOW_UP_MS = 40_000
+/** A call running this little while past the usual time does not turn `longer than usual` back into time left. */
+const QUICK_MS = 15_000
+
 /** A call running now, for the least the answer still needs: how long it usually takes and how long it has run. */
-export type Running = { expectedMs?: number; elapsedMs: number }
+export type Running = { expectedMs?: number; elapsedMs: number; /** The longest of its usual times, where it has a range. */ hiMs?: number }
 
 export type Estimate = {
   state: 'learning' | 'estimate' | 'atLeast' | 'long' | 'waiting'
@@ -334,6 +341,8 @@ export function estimateOf(run: Run, now: number, learned: Learned, running: rea
   // The least still to come: the calls running now, each against its usual time. Subagents run side by side, so the
   // longest one, not their sum.
   const floor = Math.max(0, ...running.map(r => (r.expectedMs !== undefined ? r.expectedMs - r.elapsedMs : 0)))
+  // And at most, where a call has a range of usual times: a thirty-minute suite that has taken 28 to 34.
+  const floorHi = Math.max(floor, ...running.map(r => (r.hiMs !== undefined ? r.hiMs - r.elapsedMs : 0)))
   // While the message is still being read, nothing like it is known yet: no starting estimate, rather than one of
   // every answer that would stand for the kinds the message turns out to ask for.
   const prior = run.kindsFrom === 'pending' ? undefined : priorOf(learned, run)
@@ -378,19 +387,28 @@ export function estimateOf(run: Run, now: number, learned: Learned, running: rea
       basis = 'stages'
     }
   }
+  if (basis === undefined && run.reopenedAt !== undefined) {
+    // Taken up again once its task reported back: what is left is a follow-up, not the kind's whole time again.
+    const left = Math.max(5_000, FOLLOW_UP_MS - (activeMs - run.reopenedAt))
+    lo = left * 0.5
+    hi = left * 1.5
+    basis = prior?.basis ?? 'all'
+  }
   if (basis === undefined && prior !== undefined) {
-    if (prior.hi - activeMs <= 0 && floor === 0) return { state: 'long', activeMs, elapsedMs, ...todos, ...(stage !== undefined ? { stage } : {}), basis: prior.basis }
+    // Past the usual time, a model step or a quick call running says nothing new: still longer than usual, rather
+    // than a few seconds left that come and go with each step.
+    if (prior.hi - activeMs <= 0 && floor < QUICK_MS) return { state: 'long', activeMs, elapsedMs, ...todos, ...(stage !== undefined ? { stage } : {}), basis: prior.basis }
     lo = Math.max(0, prior.lo - activeMs)
     hi = Math.max(0, prior.hi - activeMs)
     basis = prior.basis
   }
   const waiting = run.waitingSince !== undefined ? { state: 'waiting' as const } : undefined
   if (lo === undefined || hi === undefined) {
-    if (floor > 0) return { state: waiting?.state ?? 'atLeast', activeMs, elapsedMs, loMs: floor, hiMs: floor, ...todos }
+    if (floor > 0) return { state: waiting?.state ?? 'atLeast', activeMs, elapsedMs, loMs: floor, hiMs: floorHi, ...todos }
     return { state: waiting?.state ?? 'learning', activeMs, elapsedMs, ...todos }
   }
   lo = Math.max(lo, floor)
-  hi = Math.max(hi, lo)
+  hi = Math.max(hi, lo, floor > 0 && lo === floor ? floorHi : 0)
   return { state: waiting?.state ?? 'estimate', activeMs, elapsedMs, loMs: lo, hiMs: hi, ...todos, ...(stage !== undefined ? { stage } : {}), ...(basis !== undefined ? { basis } : {}) }
 }
 
@@ -464,7 +482,7 @@ export const live: { run?: Run; ended?: Ended; history: AnswerRecord[]; learned:
  * taken back, so that it is kept once, from the message to the end of the follow-up. "Run the tests and tell me" is
  * one answer, however long the tests ran after the first reply. A task of an older answer reopens nothing.
  */
-export function reopen(task: string): Run | undefined {
+export function reopen(task: string, now?: number): Run | undefined {
   const last = live.last
   if (live.run !== undefined || last === undefined || !last.tasks.includes(task)) return undefined
   const kept = live.history[live.history.length - 1]
@@ -476,7 +494,17 @@ export function reopen(task: string): Run | undefined {
   live.run = last
   live.last = undefined
   live.ended = undefined
+  if (now !== undefined) last.reopenedAt = activeNow(last, now)
   return last
+}
+
+/**
+ * The answer started a task it will wait on, a test suite of thirty minutes: what it can promise has changed, so a
+ * first estimate that falls short of the task's end is fixed again at the next drawing. One that already holds it stays.
+ */
+export function rebase(run: Run, now: number, leftMs: number | undefined): void {
+  if (run.est === undefined || leftMs === undefined || !(leftMs > 0)) return
+  if (activeNow(run, now) + leftMs > run.est[1]) run.est = undefined
 }
 
 /** Fixes the answer's first estimate, of its whole working time, the first time it has one: what accuracy is judged on. */

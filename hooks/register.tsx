@@ -9,13 +9,13 @@ import { TASK_TOOLS, classify, clean, firstLine, keepNewest, memoryIds, setupFro
 import type { Setup } from './map'
 import { inputOf, keepDetail, textOf } from './details'
 import { DETAIL_PANE, LOG_PANE, ZOOMS, drawPane, forgetDetailPane, openLog } from './pane'
-import { SHELL_TOOLS, exitCodeOf, expectedMs, remember, toolKey } from './progress'
+import { SHELL_TOOLS, exitCodeOf, expectedMs, isOpenEnded, remember, setProject, toolKey, usualOf } from './progress'
 import { AFTER_MS } from './silk'
 import { readBoard } from './board'
 import { terminalMap } from './terminal'
-import { HISTORY, endedOf, estimateOf, learn, live, milestoneOf, newRun, noteFirstEstimate, pipelineOf, reach, readHistory, recordOf, reopen, setTodos, writeHistory } from './answer'
+import { HISTORY, endedOf, estimateOf, learn, live, milestoneOf, newRun, noteFirstEstimate, pipelineOf, projectOf, reach, readHistory, rebase, recordOf, reopen, setTodos, writeHistory } from './answer'
 import type { Run, TodoStatus } from './answer'
-import { ANSWER_PANE, runningOf } from './answer-view'
+import { ANSWER_PANE, ENDED_SHOWN_MS, runningOf } from './answer-view'
 import { LIMIT_SPARED, commandOf, kindsByHaiku, kindsByWords } from './kinds'
 import { limitsNow, spendMeter, usdNow } from './spend'
 
@@ -83,11 +83,14 @@ async function progressTick($: EngineInterface): Promise<void> {
   const b = await readBoard($)
   const now = await $.clock.now()
   const running = b.entries.filter(x => x.status === 'run' && (x.key !== undefined || x.task?.startsWith(TERMINAL_TASK) === true))
-  const isSaying = b.entries.some(x => x.station === 'shell' && x.key !== undefined && x.endedAt !== undefined && now - x.endedAt <= AFTER_MS + PROGRESS_TICK_MS)
+  // The foot says how the last command ended, and the answer pane how a background task did, for a few seconds after.
+  const isSaying = b.entries.some(
+    x => x.key !== undefined && x.endedAt !== undefined && ((x.station === 'shell' && now - x.endedAt <= AFTER_MS + PROGRESS_TICK_MS) || (x.task !== undefined && now - x.endedAt <= ENDED_SHOWN_MS + PROGRESS_TICK_MS)),
+  )
   // An answer running keeps the pane moving too, between its calls and while it waits on the person.
   if (live.run !== undefined) {
     await noteWaiting($, live.run, now)
-    noteFirstEstimate(live.run, estimateOf(live.run, now, live.learned, runningOf(b.entries, now)))
+    noteFirstEstimate(live.run, estimateOf(live.run, now, live.learned, runningOf(b.entries, now, live.run.tasks)))
   }
   if (running.length === 0 && !isSaying && live.run === undefined) {
     ticker?.cancel()
@@ -99,7 +102,8 @@ async function progressTick($: EngineInterface): Promise<void> {
       const task = x.task as string
       const busy = await tabIsBusy($, task.slice(TERMINAL_TASK.length))
       if (busy === false) await settle($, task, 'ok')
-      else if (busy === undefined && now - x.startedAt > TAB_GIVE_UP_MS) await settle($, task, 'ok')
+      // Let go unread: how long it ran is not known, so it is kept as stopped, not as a time.
+      else if (busy === undefined && now - x.startedAt > TAB_GIVE_UP_MS) await settle($, task, 'ok', true)
     }
   }
   $.ui.invalidate('ui.render')
@@ -211,6 +215,8 @@ export const register: Register = (on, options) => {
     if (setup.answerPane) await quietly(() => $.command.register({ name: 'lot-map-progress', description: t.answer.command }))
     // The answers before, from the store: what the estimates learn from, a restart included.
     live.cwd = e.cwd
+    // Command times are kept per project as well: one project's test suite is not another's.
+    setProject(projectOf(e.cwd))
     if (setup.answerPane) {
       await quietly(async () => {
         live.history = await readHistory($)
@@ -270,9 +276,9 @@ export const register: Register = (on, options) => {
     if (e.agentId === undefined) pasted = undefined
     if (notice !== undefined) {
       // A background task reporting back is no message of the person's.
-      if (notice.status !== undefined) await settle($, notice.id, notice.status)
+      if (notice.status !== undefined) await settle($, notice.id, notice.status, notice.stopped === true)
       // Claude takes up the result of a task the last answer started: that answer goes on, rather than a new one.
-      if (setup.answerPane && notice.status !== undefined && reopen(notice.id) !== undefined) {
+      if (setup.answerPane && notice.status !== undefined && reopen(notice.id, await quietly(() => $.clock.now())) !== undefined) {
         watchProgress($)
         $.ui.invalidate('ui.render')
       }
@@ -374,6 +380,8 @@ export const register: Register = (on, options) => {
     if (e.agentId !== undefined) {
       // A subagent's loop is over: it leaves the agents station, and a call of its that never reported back is settled.
       const agentId = e.agentId
+      // A subagent sent to the background ends here: its row closes as a task's does, keeping how long it took.
+      await settle($, agentId, 'ok', e.isAborted)
       await quietly(async () => {
         const now = await $.clock.now()
         await change($, b => ({
@@ -446,11 +454,11 @@ export const register: Register = (on, options) => {
     const key = toolKey(e.tool, input)
     const id = await quietly(async () => {
       const seen = classify(e.tool, input, setup)
-      const expected = key === undefined ? undefined : await quietly(() => expectedMs($, key))
+      const usual = key === undefined ? undefined : await quietly(() => usualOf($, key))
       return begin($, {
         ...seen,
         ...(e.agentId === undefined ? { from: 'core' as const } : { from: 'agents' as const, agentId: e.agentId }),
-        ...(key !== undefined ? { key, ...(expected !== undefined ? { expectedMs: expected } : {}) } : {}),
+        ...(key !== undefined ? { key, ...(usual !== undefined ? { expectedMs: usual.mid, usual: { lo: usual.lo, hi: usual.hi, n: usual.n, isHere: usual.isHere } } : {}) } : {}),
       })
     })
     if (key !== undefined) watchProgress($)
@@ -494,14 +502,24 @@ export const register: Register = (on, options) => {
       const tab = e.tool === 'mcp__terminal__run_in_terminal' && !wasRefused && ran.isError !== true ? /"tab_id"\s*:\s*"([\w-]{1,64})"/.exec(ran.text ?? '')?.[1] : undefined
       const task = wasRefused || ran.isError === true ? undefined : tab !== undefined ? `${TERMINAL_TASK}${tab}` : TASK_TOOLS.has(e.tool) ? taskOf(ran.result) : undefined
       if (task !== undefined) {
-        await background($, id, task)
-        // The answer's own background tasks, by id: one that reports back after the reply reopens it.
-        if (live.run !== undefined && !task.startsWith(TERMINAL_TASK)) live.run.tasks = [...live.run.tasks, task].slice(-32)
+        // A server or a watcher keeps going until it is stopped: no end to expect, and none for the answer to wait on.
+        const isAgent = e.tool === 'Agent' || (e.tool as string) === 'Task'
+        const openEnded = key !== undefined && !isAgent && (await quietly(() => isOpenEnded($, key))) === true
+        await background($, id, task, openEnded)
+        // The answer's own background tasks, by id: what its estimate waits on, and one that reports back after the
+        // reply reopens it.
+        if (live.run !== undefined) {
+          const run = live.run
+          run.tasks = [...run.tasks, task].slice(-32)
+          if (!openEnded && !task.startsWith(TERMINAL_TASK) && key !== undefined) {
+            await quietly(async () => rebase(run, await $.clock.now(), await expectedMs($, key)))
+          }
+        }
         return ran
       }
       // A task stopped by hand sends no notification: the stop's own answer closes its row.
       const stopped = wasRefused || ran.isError === true || e.tool !== 'TaskStop' ? undefined : stopOf(ran.result)
-      if (stopped !== undefined) await settle($, stopped, 'ok')
+      if (stopped !== undefined) await settle($, stopped, 'ok', true)
       const code = ran.isError === true && SHELL_TOOLS.has(e.tool) ? exitCodeOf(ran.text) : undefined
       await finish($, id, wasRefused ? 'block' : ran.isError === true ? 'err' : 'ok', undefined, { ...(code !== undefined ? { exitCode: code } : {}), ...spent })
       return ran
@@ -542,7 +560,7 @@ export const register: Register = (on, options) => {
     await quietly(async () => {
       if (e.origin?.kind !== 'task-notification') return
       const notice = taskNotice(e.text)
-      if (notice?.status !== undefined) await settle($, notice.id, notice.status)
+      if (notice?.status !== undefined) await settle($, notice.id, notice.status, notice.stopped === true)
     })
     return next(e)
   })

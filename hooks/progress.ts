@@ -1,8 +1,10 @@
 // How far along a call is: how long it has run against how long the same took the last times. A shell command is
 // keyed by its program (and, for a program with subcommands, the words that pick what runs), so
 // `~/.nvm/versions/node/v22/bin/npm run build > log` and `npm run build` share their history; any other tool by its name,
-// a subagent by its type, a model step by its model, an answer as one. The history is the one thing beside the
-// model's name this mod keeps between sessions: durations under keys, never a command's text, a path or a URL.
+// a subagent by its type, a model step by its model, an answer as one. Each is kept twice: everywhere, and in the
+// project it ran in (`npm test@1a2b3c4d`, the folder's hash), since one project's suite can take thirty minutes and
+// another's twenty seconds. The history is the one thing beside the model's name this mod keeps between sessions:
+// durations under keys, and how background tasks under those keys ended; never a command's text, a path or a URL.
 import type { EngineInterface } from 'claude-code'
 
 import type { Entry } from '../types'
@@ -10,8 +12,22 @@ import type { Entry } from '../types'
 const STORE_KEY = 'shellDurations'
 /** Durations kept per key, newest last; a bar expects their median. */
 const SAMPLES = 5
-/** Keys kept, the least recently used dropped first. */
-const KEYS = 400
+/** Keys kept, the least recently used dropped first: each key twice, everywhere and in its project. */
+const KEYS = 800
+/** How background tasks under a key ended, the last few: run to their end, or stopped by hand. */
+const ENDS_KEY = 'taskEnds'
+const ENDS = 5
+const ENDS_KEYS = 200
+/** Before any have ended, the words of a key that keeps running until stopped: a dev server, a watcher, a tail. */
+const OPEN_WORDS = /(^| )(dev|serve|server|start|watch|up|preview|storybook|tail|logs|tunnel|ngrok|live)( |$)/
+
+// The project the session runs in, by its folder's hash: what a duration is kept under beside its key. Set at the
+// session's start; a reload starts it again.
+let project: string | undefined
+export function setProject(hash: string | undefined): void {
+  project = hash !== undefined && /^[0-9a-f]{8}$/.test(hash) ? hash : undefined
+}
+const here = (key: string): string | undefined => (project !== undefined ? `${key}@${project}` : undefined)
 /** A bar with a known end stops short of full until the command answers, so a full bar always means done. */
 export const MOST = 0.97
 
@@ -82,24 +98,72 @@ async function durations($: EngineInterface): Promise<Durations> {
   return out
 }
 
-/** How long the command under `key` usually takes, in ms: the median of its last runs; undefined before its first. */
-export async function expectedMs($: EngineInterface, key: string): Promise<number | undefined> {
-  const xs = (await durations($))[key] ?? []
+/** How long a key usually takes: the median of its last runs, the shortest and longest of them, how many, and whether in this project. */
+export type Usual = { mid: number; lo: number; hi: number; n: number; isHere: boolean }
+
+/** The usual time of `key`, in this project when it ran here before, else anywhere; undefined before its first run. */
+export async function usualOf($: EngineInterface, key: string): Promise<Usual | undefined> {
+  const all = await durations($)
+  const own = here(key)
+  const mine = own !== undefined ? (all[own] ?? []) : []
+  const xs = mine.length > 0 ? mine : (all[key] ?? [])
   if (xs.length === 0) return undefined
   const sorted = [...xs].sort((a, b) => a - b)
-  return sorted[Math.floor(sorted.length / 2)]
+  return { mid: sorted[Math.floor(sorted.length / 2)] as number, lo: sorted[0] as number, hi: sorted[sorted.length - 1] as number, n: sorted.length, isHere: mine.length > 0 }
 }
 
-/** Keeps how long a run of `key` took, when it ran to the end. */
+/** How long the command under `key` usually takes, in ms: the median of its last runs; undefined before its first. */
+export async function expectedMs($: EngineInterface, key: string): Promise<number | undefined> {
+  return (await usualOf($, key))?.mid
+}
+
+/** Keeps how long a run of `key` took, when it ran to the end: under the key, and under it in this project. */
 export async function remember($: EngineInterface, key: string, ms: number): Promise<void> {
   if (!(ms > 0)) return
   const all = await durations($)
-  const samples = [...(all[key] ?? []), ms].slice(-SAMPLES)
-  delete all[key]
-  all[key] = samples
+  for (const k of [key, here(key)]) {
+    if (k === undefined) continue
+    const samples = [...(all[k] ?? []), ms].slice(-SAMPLES)
+    delete all[k]
+    all[k] = samples
+  }
   const keys = Object.keys(all)
   for (const old of keys.slice(0, Math.max(0, keys.length - KEYS))) delete all[old]
   await $.store.set(STORE_KEY, all)
+}
+
+type Ends = Record<string, ('done' | 'stop')[]>
+
+async function endsOf($: EngineInterface): Promise<Ends> {
+  const kept: unknown = await $.store.get(ENDS_KEY)
+  if (kept === null || typeof kept !== 'object' || Array.isArray(kept)) return {}
+  const out: Ends = {}
+  for (const [k, v] of Object.entries(kept as Record<string, unknown>)) {
+    if (Array.isArray(v)) out[k] = v.filter((x): x is 'done' | 'stop' => x === 'done' || x === 'stop').slice(-ENDS)
+  }
+  return out
+}
+
+/** Keeps how a background task under `key` ended: it ran to its end (done or failed), or it was stopped. */
+export async function noteEnd($: EngineInterface, key: string, how: 'done' | 'stop'): Promise<void> {
+  const all = await endsOf($)
+  const xs = [...(all[key] ?? []), how].slice(-ENDS)
+  delete all[key]
+  all[key] = xs
+  const keys = Object.keys(all)
+  for (const old of keys.slice(0, Math.max(0, keys.length - ENDS_KEYS))) delete all[old]
+  await $.store.set(ENDS_KEY, all)
+}
+
+/** Whether a key's background tasks mostly keep going until stopped: a server, a watcher. Its words say so before any ended. */
+export function isOpenEndedBy(key: string, ends: readonly ('done' | 'stop')[] | undefined): boolean {
+  if (ends === undefined || ends.length === 0) return OPEN_WORDS.test(key)
+  const stops = ends.filter(x => x === 'stop').length
+  return stops > ends.length - stops
+}
+
+export async function isOpenEnded($: EngineInterface, key: string): Promise<boolean> {
+  return isOpenEndedBy(key, (await endsOf($))[key])
 }
 
 /** How far along a running row is: undefined for a row with no key or one that ended, `fraction` undefined before its first run. */

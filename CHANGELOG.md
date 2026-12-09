@@ -2,6 +2,16 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.15.0-logs.6 (2026-12-09)
+
+- Background tasks have their own place under the answer progress head, up to three and `+N more in background`, that newer calls never push out. A long one, a minute or more, has a bar like the answer's: time left against its usual time, `usual 28–34 min in solo`, a line and amber past it, `done in` or `failed after` in red for a few seconds after. A first run says it is learning; a server or a watcher says it keeps running, with no time left. A background subagent has one bar with its step, and its own steps leave the call bars. A task stopped by hand leaves at once.
+- Command times are learned per project as well as everywhere: one project's thirty-minute suite no longer sets another's twenty seconds.
+- The answer waits on its own background tasks of a kind that ends, a test suite, a build, a subagent: a thirty-minute suite counts toward the estimate, and starting one fixes the first estimate again. Not a server, another answer's task, or a Terminal panel command; and a call that only waits on a task, a monitor or a sleep, counts for nothing while the task runs. Servers and watchers are told from suites by their words until their tasks have ended, then by whether they ended or were stopped.
+- When Claude replies before its tasks are done, the head says `replied in 0:42` and how many still run, and judges nothing until they report back. An answer reopened by a task's report has a follow-up's wrap-up left, instead of turning `longer than usual`.
+- Past the usual time, a model step running no longer turns `longer than usual` into a few seconds left and back.
+- `+N more running` under the four call bars.
+- A background task stopped by hand, killed, or a Terminal panel command let go unread, keeps no time; a background subagent's time is now kept when its loop ends.
+
 ## 0.15.0-logs.5 (2026-12-09)
 
 - Background tasks no longer hold up the estimate: the least an answer still needs counts only the calls it waits on, so a dev server's two hours in the background no longer read as two hours left. Their bars stay, marked `background`.

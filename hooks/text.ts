@@ -111,6 +111,18 @@ export type Strings = {
     /** Background tasks still running after the answer, and the mark of a background task's bar. */
     background: (n: number) => string
     inBackground: string
+    /** An answer that replied while tasks it started still run: it goes on once they report back. */
+    replied: (d: string) => string
+    /** A background task against its usual time: past it, failed, the usual time (in this project, when named), its first run, one that keeps running. */
+    pastUsual: (d: string) => string
+    failedAfter: (d: string) => string
+    usual: (span: string, folder: string) => string
+    firstRun: string
+    noEnd: string
+    /** Calls and background tasks running beyond those with a bar of their own. */
+    moreRunning: (n: number) => string
+    moreBackground: (n: number) => string
+    inTerminal: string
     kinds: Record<'question' | 'fix' | 'build' | 'review' | 'research' | 'test' | 'pipeline' | 'other', string>
   }
 }
@@ -223,6 +235,15 @@ const en: Strings = {
     over: d => `${d} past the estimate`,
     background: n => `${n} background task${n === 1 ? '' : 's'} running`,
     inBackground: 'background',
+    replied: d => `replied in ${d}`,
+    pastUsual: d => `${d} past usual`,
+    failedAfter: d => `failed after ${d}`,
+    usual: (span, folder) => `usual ${span}${folder !== '' ? ` in ${folder}` : ''}`,
+    firstRun: 'first run, learning its time',
+    noEnd: 'keeps running, no end expected',
+    moreRunning: n => `+${n} more running`,
+    moreBackground: n => `+${n} more in background`,
+    inTerminal: 'in the Terminal panel',
     kinds: { question: 'question', fix: 'small fix', build: 'build/refactor', review: 'review', research: 'research', test: 'run/test', pipeline: 'pipeline', other: 'other' },
   },
 }
@@ -335,6 +356,15 @@ const ru: Strings = {
     over: d => `${d} сверх оценки`,
     background: n => `фоновых задач: ${n}`,
     inBackground: 'в фоне',
+    replied: d => `ответ за ${d}`,
+    pastUsual: d => `дольше обычного на ${d}`,
+    failedAfter: d => `сбой через ${d}`,
+    usual: (span, folder) => `обычно ${span}${folder !== '' ? ` в ${folder}` : ''}`,
+    firstRun: 'первый запуск, время изучается',
+    noEnd: 'работает без конца',
+    moreRunning: n => `ещё ${n} выполняется`,
+    moreBackground: n => `ещё ${n} в фоне`,
+    inTerminal: 'в панели терминала',
     kinds: { question: 'вопрос', fix: 'мелкая правка', build: 'разработка', review: 'ревью', research: 'исследование', test: 'тесты', pipeline: 'конвейер', other: 'другое' },
   },
 }
@@ -447,6 +477,15 @@ const es: Strings = {
     over: d => `${d} más de lo estimado`,
     background: n => `${n} en segundo plano`,
     inBackground: 'en segundo plano',
+    replied: d => `respondió en ${d}`,
+    pastUsual: d => `${d} más de lo habitual`,
+    failedAfter: d => `falló tras ${d}`,
+    usual: (span, folder) => `habitual ${span}${folder !== '' ? ` en ${folder}` : ''}`,
+    firstRun: 'primera vez, aprendiendo su duración',
+    noEnd: 'sigue en marcha, sin final previsto',
+    moreRunning: n => `+${n} más en curso`,
+    moreBackground: n => `+${n} más en segundo plano`,
+    inTerminal: 'en el panel Terminal',
     kinds: { question: 'pregunta', fix: 'arreglo', build: 'desarrollo', review: 'revisión', research: 'investigación', test: 'pruebas', pipeline: 'pipeline', other: 'otro' },
   },
 }
@@ -559,6 +598,15 @@ const fr: Strings = {
     over: d => `${d} au-delà de l’estimation`,
     background: n => `${n} en arrière-plan`,
     inBackground: 'arrière-plan',
+    replied: d => `répondu en ${d}`,
+    pastUsual: d => `${d} de plus que d’habitude`,
+    failedAfter: d => `échec après ${d}`,
+    usual: (span, folder) => `d’habitude ${span}${folder !== '' ? ` dans ${folder}` : ''}`,
+    firstRun: 'première fois, durée en cours d’apprentissage',
+    noEnd: 'tourne sans fin prévue',
+    moreRunning: n => `+${n} autres en cours`,
+    moreBackground: n => `+${n} autres en arrière-plan`,
+    inTerminal: 'dans le panneau Terminal',
     kinds: { question: 'question', fix: 'correctif', build: 'développement', review: 'revue', research: 'recherche', test: 'tests', pipeline: 'pipeline', other: 'autre' },
   },
 }
@@ -671,6 +719,15 @@ const de: Strings = {
     over: d => `${d} über der Schätzung`,
     background: n => `${n} im Hintergrund`,
     inBackground: 'Hintergrund',
+    replied: d => `geantwortet nach ${d}`,
+    pastUsual: d => `${d} länger als üblich`,
+    failedAfter: d => `fehlgeschlagen nach ${d}`,
+    usual: (span, folder) => `üblich ${span}${folder !== '' ? ` in ${folder}` : ''}`,
+    firstRun: 'erster Lauf, Dauer wird gelernt',
+    noEnd: 'läuft weiter, kein Ende erwartet',
+    moreRunning: n => `+${n} weitere laufen`,
+    moreBackground: n => `+${n} weitere im Hintergrund`,
+    inTerminal: 'im Terminal-Bereich',
     kinds: { question: 'Frage', fix: 'kleine Korrektur', build: 'Entwicklung', review: 'Review', research: 'Recherche', test: 'Tests', pipeline: 'Pipeline', other: 'Sonstiges' },
   },
 }
@@ -783,6 +840,15 @@ const it: Strings = {
     over: d => `${d} oltre la stima`,
     background: n => `${n} in background`,
     inBackground: 'in background',
+    replied: d => `risposto in ${d}`,
+    pastUsual: d => `${d} oltre il solito`,
+    failedAfter: d => `fallito dopo ${d}`,
+    usual: (span, folder) => `di solito ${span}${folder !== '' ? ` in ${folder}` : ''}`,
+    firstRun: 'prima volta, imparo la durata',
+    noEnd: 'resta in esecuzione, nessuna fine prevista',
+    moreRunning: n => `+${n} altri in corso`,
+    moreBackground: n => `+${n} altri in background`,
+    inTerminal: 'nel pannello Terminale',
     kinds: { question: 'domanda', fix: 'piccola correzione', build: 'sviluppo', review: 'revisione', research: 'ricerca', test: 'test', pipeline: 'pipeline', other: 'altro' },
   },
 }
@@ -896,6 +962,15 @@ const pt: Strings = {
     over: d => `${d} além da estimativa`,
     background: n => `${n} em segundo plano`,
     inBackground: 'em segundo plano',
+    replied: d => `respondeu em ${d}`,
+    pastUsual: d => `${d} além do habitual`,
+    failedAfter: d => `falhou após ${d}`,
+    usual: (span, folder) => `habitual ${span}${folder !== '' ? ` em ${folder}` : ''}`,
+    firstRun: 'primeira vez, a aprender a duração',
+    noEnd: 'continua a correr, sem fim previsto',
+    moreRunning: n => `+${n} mais em curso`,
+    moreBackground: n => `+${n} mais em segundo plano`,
+    inTerminal: 'no painel Terminal',
     kinds: { question: 'pergunta', fix: 'correção', build: 'desenvolvimento', review: 'revisão', research: 'pesquisa', test: 'testes', pipeline: 'pipeline', other: 'outro' },
   },
 }
@@ -1012,6 +1087,15 @@ const vi: Strings = {
     over: d => `quá ước tính ${d}`,
     background: n => `${n} việc chạy nền`,
     inBackground: 'chạy nền',
+    replied: d => `đã trả lời sau ${d}`,
+    pastUsual: d => `quá thường lệ ${d}`,
+    failedAfter: d => `lỗi sau ${d}`,
+    usual: (span, folder) => `thường ${span}${folder !== '' ? ` trong ${folder}` : ''}`,
+    firstRun: 'lần đầu, đang học thời gian',
+    noEnd: 'chạy liên tục, không có điểm dừng',
+    moreRunning: n => `+${n} việc khác đang chạy`,
+    moreBackground: n => `+${n} việc khác chạy nền`,
+    inTerminal: 'trong bảng Terminal',
     kinds: { question: 'câu hỏi', fix: 'sửa nhỏ', build: 'xây dựng', review: 'review', research: 'tìm hiểu', test: 'kiểm thử', pipeline: 'pipeline', other: 'khác' },
   },
 }

@@ -1191,7 +1191,7 @@ test('a background task is read from the answer that started it, and its notific
   expect(taskOf(undefined)).toBeUndefined()
 
   expect(taskNotice(NOTICE('b1', 'completed'))).toEqual({ id: 'b1', status: 'ok' })
-  expect(taskNotice(NOTICE('b1', 'killed'))).toEqual({ id: 'b1', status: 'ok' })
+  expect(taskNotice(NOTICE('b1', 'killed'))).toEqual({ id: 'b1', status: 'ok', stopped: true })
   expect(taskNotice(NOTICE('b1', 'failed'))).toEqual({ id: 'b1', status: 'err' })
   expect(taskNotice('<task-notification>\n<task-id>m1</task-id>\n<summary>line</summary>\n</task-notification>')).toEqual({ id: 'm1' })
   expect(taskNotice('please read <task-notification><task-id>b1</task-id>')).toBeUndefined()

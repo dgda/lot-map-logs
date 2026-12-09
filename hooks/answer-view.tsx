@@ -7,7 +7,7 @@ import type { Entry } from '../types'
 import { estimateOf, live, noteFirstEstimate } from './answer'
 import type { AnswerRecord, Ended, Estimate, Kind, Learned, Run, Running } from './answer'
 import type { Setup } from './map'
-import { barOf, clockOf, progressText } from './progress'
+import { MOST, barOf, clockOf, progressText } from './progress'
 import { inkOf, progressFor, ribbonAlt, rowRibbon, rulesOf } from './silk'
 import { limitsNow, usdNow, usdText } from './spend'
 import type { Strings } from './text'
@@ -17,6 +17,15 @@ export const ANSWER_PANE = 'lot-map-progress'
 export const ANSWER_ROWS = 12
 /** Long calls shown with a bar of their own. */
 const RUNNING_BARS = 4
+/** Background tasks shown under the calls, each with a bar like the answer's when it runs long. */
+const BACKGROUND_BARS = 3
+/** A background task this long, or expected to take this long, gets a bar like the answer's; a shorter one a row. */
+const LONG_TASK_MS = 60_000
+/** How long a background task that ended still shows how it went. */
+export const ENDED_SHOWN_MS = 10_000
+/** Tools that only wait on a background task: while one runs, what the answer waits on is the task, not the wait. */
+const WAITS = new Set(['tool:Monitor', 'tool:BashOutput', 'tool:TaskOutput', 'tool:AgentOutputTool', 'sleep'])
+const TERMINAL_TASK = 'terminal:'
 
 type PaneInput = { [P in RenderSurface]: RenderInputOf<'Pane', P> }[RenderSurface]
 
@@ -29,15 +38,130 @@ export function spanOf(ms: number): string {
   return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`
 }
 
+/** A range of times with its unit once where both share it: `28–34 min`, `40 s–2 min`, `~32 min` when both round alike. */
+export function spanRangeOf(lo: number, hi: number): string {
+  const a = spanOf(lo)
+  const b = spanOf(hi)
+  if (a === b) return `~${a}`
+  const unit = (x: string): string | undefined => (x.includes(' h ') ? undefined : /\d (s|min)$/.exec(x)?.[1])
+  const u = unit(a)
+  return u !== undefined && u === unit(b) ? `${a.slice(0, -(u.length + 1))}–${b}` : `${a}–${b}`
+}
+
 /**
  * The calls running now that the answer waits on, for the least it still needs: any with a usual time, model steps
- * among them. Not messages, and not background tasks: the answer goes on without them, and a dev server's two hours
- * would hold it up for as long.
+ * among them, and the answer's own background tasks of a kind that ends, a test suite, a build, a subagent, whose
+ * result it will take up. Not messages; not another answer's tasks; and not a server or a watcher, whose two hours
+ * would hold the answer up for as long. While such a task runs, a call that only waits on it counts for nothing.
  */
-export function runningOf(entries: readonly Entry[], now: number): Running[] {
-  return entries
-    .filter(x => x.status === 'run' && x.key !== undefined && x.station !== 'you' && x.task === undefined)
-    .map(x => ({ ...(x.expectedMs !== undefined ? { expectedMs: x.expectedMs } : {}), elapsedMs: Math.max(0, now - x.startedAt) }))
+export function runningOf(entries: readonly Entry[], now: number, tasks: readonly string[] = []): Running[] {
+  const own = new Set(tasks)
+  const running = entries.filter(x => x.status === 'run' && x.key !== undefined && x.station !== 'you')
+  // A Terminal panel command reports back to no one: the answer never takes up its result, so never waits on it.
+  const waited = running.filter(x => x.task !== undefined && own.has(x.task) && x.openEnded !== true && !x.task.startsWith(TERMINAL_TASK))
+  return running
+    .filter(x => (x.task === undefined ? !(waited.length > 0 && WAITS.has(x.key as string)) : waited.includes(x)))
+    .map(x => ({ ...(x.expectedMs !== undefined ? { expectedMs: x.expectedMs } : {}), ...(x.usual !== undefined && x.expectedMs !== undefined && x.usual.hi > x.expectedMs ? { hiMs: x.usual.hi } : {}), elapsedMs: Math.max(0, now - x.startedAt) }))
+}
+
+/**
+ * The calls running now with a bar on the head, the newest `RUNNING_BARS`, and how many more run. Not background
+ * tasks, which have their place below, nor the steps and calls of a subagent sent to the background, which its own
+ * bar there stands for.
+ */
+export function callsOf(entries: readonly Entry[]): { shown: Entry[]; more: number } {
+  const behind = new Set(entries.filter(x => x.status === 'run' && x.task !== undefined).map(x => x.task as string))
+  const calls = entries.filter(x => x.status === 'run' && x.key !== undefined && x.station !== 'you' && x.task === undefined && !(x.agentId !== undefined && behind.has(x.agentId)))
+  const shown = calls.slice(-RUNNING_BARS)
+  return { shown, more: calls.length - shown.length }
+}
+
+/** The last answer's background tasks still running that it will take up once they report back. */
+export function pendingOf(entries: readonly Entry[], tasks: readonly string[]): number {
+  const own = new Set(tasks)
+  return entries.filter(x => x.status === 'run' && x.task !== undefined && own.has(x.task) && x.openEnded !== true && !x.task.startsWith(TERMINAL_TASK)).length
+}
+
+/** One background task as the pane shows it: its name, how it goes, for how long, on what that rests, and a bar. */
+export type TaskLines = {
+  id: string
+  label: string
+  status: string
+  elapsed: string
+  basis: string
+  isLong: boolean
+  isFailed: boolean
+  bar: AnswerLines['bar']
+}
+
+/** The background tasks to show, running ones first, then those that ended a moment ago; and how many more run. */
+export function tasksOf(entries: readonly Entry[], now: number, shownMs = ENDED_SHOWN_MS): { shown: Entry[]; more: number } {
+  const running = entries.filter(x => x.status === 'run' && x.task !== undefined)
+  // One that ended shows how for a moment, if it was long enough to have had a bar; a short one is in the log.
+  const ended = entries.filter(
+    x => x.status !== 'run' && x.task !== undefined && x.stopped !== true && x.endedAt !== undefined && now - x.endedAt <= shownMs && (x.endedAt - x.startedAt >= LONG_TASK_MS || (x.expectedMs ?? 0) >= LONG_TASK_MS),
+  )
+  const all = [...running, ...ended]
+  return { shown: all.slice(0, BACKGROUND_BARS), more: Math.max(0, running.length - Math.min(BACKGROUND_BARS, running.length)) }
+}
+
+/** How a background task stands: against its usual time in this project or anywhere, or as one with no end to expect. */
+export function taskLines(x: Entry, entries: readonly Entry[], now: number, t: Strings, folder: string): TaskLines {
+  const ranMs = Math.max(0, (x.endedAt ?? now) - x.startedAt)
+  const expected = x.expectedMs !== undefined && x.expectedMs > 0 ? x.expectedMs : undefined
+  const isRunning = x.status === 'run'
+  // A subagent in the background: its newest step, where its own calls would be.
+  const steps = entries.filter(s => s.agentId !== undefined && s.agentId === x.task && s.station === 'model').length
+  const usual =
+    x.usual !== undefined && expected !== undefined
+      ? t.answer.usual(spanOf(x.usual.lo) === spanOf(x.usual.hi) ? `~${spanOf(expected)}` : spanRangeOf(x.usual.lo, x.usual.hi), x.usual.isHere ? folder : '')
+      : expected !== undefined
+        ? t.answer.usual(`~${spanOf(expected)}`, '')
+        : ''
+  const basis = [
+    ...(x.station === 'agents' ? [t.subagent, ...(steps > 0 ? [t.step(steps)] : [])] : []),
+    ...(x.task?.startsWith(TERMINAL_TASK) === true ? [t.answer.inTerminal] : []),
+    x.openEnded === true ? t.answer.noEnd : expected === undefined ? t.answer.firstRun : usual,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const isLong = x.openEnded === true || (expected ?? 0) >= LONG_TASK_MS || ranMs >= LONG_TASK_MS
+  if (!isRunning) {
+    const isFailed = x.status === 'err' || x.status === 'block'
+    const estimatedAt = !isFailed && expected !== undefined && ranMs > expected ? { estimatedAt: expected / ranMs } : {}
+    return {
+      id: x.id,
+      label: x.label,
+      status: isFailed ? t.answer.failedAfter(clockOf(ranMs)) : t.answer.doneIn(clockOf(ranMs)),
+      elapsed: '',
+      basis,
+      isLong,
+      isFailed,
+      bar: isFailed ? { done: expected !== undefined ? Math.min(1, ranMs / expected) : 1, from: 1, to: 1, tone: 'err' } : { done: 1, from: 1, to: 1, tone: 'done', ...estimatedAt },
+    }
+  }
+  const elapsed = clockOf(ranMs)
+  if (x.openEnded === true) return { id: x.id, label: x.label, status: t.answer.running, elapsed, basis, isLong, isFailed: false, bar: { done: 0, from: 0, to: 0, tone: 'idle' } }
+  if (expected === undefined) return { id: x.id, label: x.label, status: t.answer.running, elapsed, basis, isLong, isFailed: false, bar: { done: 0, from: 0, to: 0, tone: 'none' } }
+  if (ranMs > expected) {
+    // Past its usual time: the fill holds short of full until the task reports back, a line where the usual time
+    // fell, and the time past it in the second colour.
+    return { id: x.id, label: x.label, status: t.answer.pastUsual(spanOf(ranMs - expected)), elapsed, basis, isLong, isFailed: false, bar: { done: MOST, from: MOST, to: MOST, tone: 'long', estimatedAt: (expected / ranMs) * MOST } }
+  }
+  // The bar is time, as the answer's: the run so far fills it, and the band is when its usual runs ended.
+  const lo = Math.min(expected, x.usual?.lo ?? expected)
+  const hi = Math.max(expected, x.usual?.hi ?? expected)
+  const whole = Math.max(hi, ranMs)
+  return {
+    id: x.id,
+    label: x.label,
+    status: t.answer.leftOne(spanOf(expected - ranMs)),
+    elapsed,
+    basis,
+    isLong,
+    isFailed: false,
+    bar: { done: Math.min(MOST, ranMs / whole), from: Math.max(ranMs, lo) / whole, to: 1, tone: 'run' },
+  }
 }
 
 /** The kinds as the pane names them, each once, in the order asked. */
@@ -65,7 +189,7 @@ export type AnswerLines = {
   limit: string
   isLimitHigh: boolean
   /** Where the bar's fill ends and its band of what is left starts and ends, 0 to 1 of the bar; tone of the fill. */
-  bar: { done: number; from: number; to: number; tone: 'run' | 'long' | 'wait' | 'done' | 'none' | 'idle'; estimatedAt?: number }
+  bar: { done: number; from: number; to: number; tone: 'run' | 'long' | 'wait' | 'done' | 'err' | 'none' | 'idle'; estimatedAt?: number }
 }
 
 function accuracyOf(learned: Learned, t: Strings): string {
@@ -79,8 +203,8 @@ export type Money = {
   limits?: readonly { kind: string; percentUsed: number }[]
   /** The last answer kept, and today's answers on this machine's clock: how many, and what they cost. */
   recent?: { last?: AnswerRecord; today: number; todayUsd: number }
-  /** Background tasks still running: said where the time would be, once the answer is done. */
-  background?: number
+  /** The answer's own background tasks still running after its reply, of a kind that ends: it goes on once they report back. */
+  pending?: number
 }
 
 /** A rate-limit window this full is said in the warning colour. Below it, the fullest window is said quietly. */
@@ -104,20 +228,22 @@ export function answerLines(run: Run | undefined, ended: Ended | undefined, est:
   // Always at the end of the cost line: the whole session so far and, at rest, today's answers.
   const session = money.usd !== undefined ? [t.answer.session(`${mark}${usdText(money.usd)}`)] : []
   const today = money.recent !== undefined && money.recent.today > 0 ? [t.answer.today(money.recent.today, usdText(money.recent.todayUsd))] : []
-  // The answer is over, its background work is not: said, so a bar still moving below is not taken for the answer.
-  const busy = (money.background ?? 0) > 0 ? t.answer.background(money.background ?? 0) : ''
   const withEst = (parts: string[]): string => (parts.length > 0 ? `${parts.join(' · ')} ${t.answer.est}` : '')
   if (run === undefined || est === undefined) {
     if (ended === undefined) {
       const last = money.recent?.last
       const basis = last !== undefined ? t.answer.last([last.pipeline !== undefined ? pipelineText(last.pipeline) : kindsText(last.kinds, t), clockOf(last.ms), ...(last.usd !== undefined ? [usdText(last.usd)] : [])].join(' · ')) : ''
-      return { status: t.answer.idle, elapsed: busy, basis, accuracy, cost: withEst([...session, ...today]), limit, isLimitHigh, bar: { done: 0, from: 0, to: 0, tone: 'idle' } }
+      return { status: t.answer.idle, elapsed: '', basis, accuracy, cost: withEst([...session, ...today]), limit, isLimitHigh, bar: { done: 0, from: 0, to: 0, tone: 'idle' } }
+    }
+    // Replied, while tasks it started still run: it goes on once they report back, so it is not judged yet.
+    if ((money.pending ?? 0) > 0) {
+      return { status: t.answer.replied(clockOf(ended.tookMs)), elapsed: '', basis: t.answer.background(money.pending ?? 0), accuracy, cost: withEst([...(ended.usd !== undefined ? [`${mark}${usdText(ended.usd)}`] : []), ...session, ...today]), limit, isLimitHigh, bar: { done: 1, from: 1, to: 1, tone: 'wait' } }
     }
     const was = ended.est !== undefined ? `${t.answer.estimateWas(spanOf(ended.est[0]), spanOf(ended.est[1]))} ${ended.isHit === true ? '✓' : '✗'}` : t.answer.noEstimate
     const cost = withEst([...(ended.usd !== undefined ? [`${mark}${usdText(ended.usd)}`] : []), ...session, ...today])
     // One that took longer than its first estimate shows where that estimate ended, and the time past it.
     const estimatedAt = ended.est !== undefined && ended.activeMs > ended.est[1] ? ended.est[1] / ended.activeMs : undefined
-    return { status: t.answer.doneIn(clockOf(ended.tookMs)), elapsed: busy, basis: was, accuracy, cost, limit, isLimitHigh, bar: { done: 1, from: 1, to: 1, tone: 'done', ...(estimatedAt !== undefined ? { estimatedAt } : {}) } }
+    return { status: t.answer.doneIn(clockOf(ended.tookMs)), elapsed: '', basis: was, accuracy, cost, limit, isLimitHigh, bar: { done: 1, from: 1, to: 1, tone: 'done', ...(estimatedAt !== undefined ? { estimatedAt } : {}) } }
   }
   // What the answer cost so far, and at the pace it spends, what it will likely cost when the estimate says it ends.
   const soFar = money.usd !== undefined && run.usdAtStart !== undefined ? Math.max(0, money.usd - run.usdAtStart) : undefined
@@ -171,7 +297,7 @@ const AY = 2
 const AT = 8
 
 /** The head's bar as SVG markup. With nothing to go on yet, a segment glides along the track. */
-export function answerBar(bar: AnswerLines['bar'], setup: Pick<Setup, 'theme' | 'colors' | 'motion'>): string {
+export function answerBar(bar: AnswerLines['bar'], setup: Pick<Setup, 'theme' | 'colors' | 'motion'>, clip = 'ab'): string {
   const k = inkOf(setup)
   const r = AT / 2
   const n1 = (v: number): string => (Math.round(v * 10) / 10).toString()
@@ -187,7 +313,7 @@ export function answerBar(bar: AnswerLines['bar'], setup: Pick<Setup, 'theme' | 
     const glide = setup.motion === 'reduced' ? '' : `<animate attributeName="x" values="0;${n1(AW - w)};0" dur="4s" repeatCount="indefinite" calcMode="spline" keySplines=".45 0 .55 1;.45 0 .55 1"/>`
     body += `<rect x="0" y="${AY}" width="${n1(w)}" height="${AT}" rx="${r}" fill="${k.sub}" opacity=".5">${glide}</rect>`
   } else {
-    const fill = bar.tone === 'done' ? k.ok : bar.tone === 'long' ? k.late : bar.tone === 'wait' ? k.sub : k.gold
+    const fill = bar.tone === 'done' ? k.ok : bar.tone === 'long' ? k.late : bar.tone === 'err' ? k.red : bar.tone === 'wait' ? k.sub : k.gold
     body += rect(AW * bar.from, AW * (bar.to - bar.from), k.gold, 0.3)
     if (bar.estimatedAt === undefined) body += rect(0, AW * Math.min(1, bar.done), fill)
     else {
@@ -195,11 +321,11 @@ export function answerBar(bar: AnswerLines['bar'], setup: Pick<Setup, 'theme' | 
       // amber while running and the deeper green once done, and a line where the estimate ended.
       const at = AW * Math.min(1, bar.estimatedAt)
       const end = AW * Math.min(1, bar.done)
-      const before = bar.tone === 'done' ? k.ok : bar.tone === 'wait' ? k.sub : k.gold
+      const before = bar.tone === 'done' ? k.ok : bar.tone === 'wait' ? k.sub : bar.tone === 'err' ? k.red : k.gold
       const past = bar.tone === 'done' ? k.deep : k.late
       body +=
-        `<clipPath id="ab"><rect x="0" y="${AY}" width="${n1(Math.max(end, AT))}" height="${AT}" rx="${r}"/></clipPath>` +
-        `<g clip-path="url(#ab)"><rect x="0" y="${AY}" width="${n1(at)}" height="${AT}" fill="${before}"/><rect x="${n1(at)}" y="${AY}" width="${n1(Math.max(0, end - at))}" height="${AT}" fill="${past}"/></g>` +
+        `<clipPath id="${clip}"><rect x="0" y="${AY}" width="${n1(Math.max(end, AT))}" height="${AT}" rx="${r}"/></clipPath>` +
+        `<g clip-path="url(#${clip})"><rect x="0" y="${AY}" width="${n1(at)}" height="${AT}" fill="${before}"/><rect x="${n1(at)}" y="${AY}" width="${n1(Math.max(0, end - at))}" height="${AT}" fill="${past}"/></g>` +
         `<rect x="${n1(Math.max(0, at - 0.75))}" y="0" width="1.5" height="${AH}" fill="${k.text}"/>`
     }
   }
@@ -211,10 +337,11 @@ export async function drawAnswerHead($: EngineInterface, e: PaneInput, setup: Se
   const { t } = setup
   const { Box, Text } = $.ui.resolve(e)
   const run = live.run
-  const est = run === undefined ? undefined : estimateOf(run, now, live.learned, runningOf(entries, now))
+  const est = run === undefined ? undefined : estimateOf(run, now, live.learned, runningOf(entries, now, run.tasks))
   if (run !== undefined && est !== undefined) noteFirstEstimate(run, est)
   const usd = await usdNow($)
-  const lines = answerLines(run, live.ended, est, live.learned, t, { ...(usd !== undefined ? { usd: usd.usd, isUnknownPrice: usd.isUnknownPrice } : {}), limits: await limitsNow($), recent: recentOf(live.history, now), background: entries.filter(x => x.status === 'run' && x.task !== undefined).length })
+  const pending = run === undefined ? pendingOf(entries, live.last?.tasks ?? []) : 0
+  const lines = answerLines(run, live.ended, est, live.learned, t, { ...(usd !== undefined ? { usd: usd.usd, isUnknownPrice: usd.isUnknownPrice } : {}), limits: await limitsNow($), recent: recentOf(live.history, now), pending })
   const isTerminal = e.surface === 'terminal'
   const head: RenderElement[] = [
     <Box key="answer-status" flexDirection="row" gap={2} alignItems="flex-end">
@@ -265,32 +392,104 @@ export async function drawAnswerHead($: EngineInterface, e: PaneInput, setup: Se
       </Box>,
     )
   }
+  head.push(...drawWork($, e, setup, entries, now, column, (run ?? live.last)?.folder ?? live.cwd.split(/[\\/]/).filter(Boolean).pop() ?? ''))
+  return head
+}
+
+/**
+ * Under the head: a bar for each call running, the newest four and how many more, and below them the background
+ * tasks, each held in place. Shared with nothing but `$.ui.resolve`, so a replay draws it as the pane does.
+ */
+export function drawWork($: EngineInterface, e: PaneInput, setup: Setup, entries: readonly Entry[], now: number, column: number, folder: string, shownMs = ENDED_SHOWN_MS): RenderElement[] {
+  const { t } = setup
+  const { Box, Text } = $.ui.resolve(e)
+  const isTerminal = e.surface === 'terminal'
+  const work: RenderElement[] = []
   // A bar for each call running: model steps, subagents side by side, a command, a skill, against their usual times.
-  const long = entries.filter(x => x.status === 'run' && x.key !== undefined && x.station !== 'you').slice(-RUNNING_BARS)
+  // Background tasks have their own place below, and so do the steps of a subagent sent to the background.
+  const tasks = tasksOf(entries, now, shownMs)
+  const calls = callsOf(entries)
+  const long = calls.shown
+  const { Svg } = isTerminal ? { Svg: undefined } : $.ui.resolve(e)
+  const callRow = (x: Entry, prefix: string): RenderElement => {
+    const progress = progressFor(x, 0, now)
+    const left = x.expectedMs !== undefined ? x.expectedMs - (now - x.startedAt) : undefined
+    const time = left !== undefined && left > 0 ? `~${spanOf(left)}` : (progressText(x, now) ?? clockOf(now - x.startedAt))
+    return (
+      <Box key={`${prefix}${x.id}`} flexDirection="row" gap={1} alignItems="center">
+        <Box flexGrow={1} flexShrink={1} minWidth={0}>
+          <Text mono size={setup.textSize} dimColor wrap="truncate-end">
+            {`${t.stations[x.station].padEnd(column)} ${x.label}`}
+          </Text>
+        </Box>
+        {Svg !== undefined && progress !== undefined ? [<Svg source={rowRibbon(progress, setup)} alt={ribbonAlt(progress, t)} width={56} height={8} />] : []}
+        <Text mono tabular size={setup.textSize} dimColor wrap="truncate-end">
+          {time}
+        </Text>
+      </Box>
+    )
+  }
   if (long.length > 0) {
-    const { Svg } = isTerminal ? { Svg: undefined } : $.ui.resolve(e)
-    head.push(
+    const more = calls.more
+    work.push(
       <Box key="answer-running" flexDirection="column" marginTop={1}>
-        {long.map(x => {
-          const progress = progressFor(x, 0, now)
-          const left = x.expectedMs !== undefined ? x.expectedMs - (now - x.startedAt) : undefined
-          const time = left !== undefined && left > 0 ? `~${spanOf(left)}` : (progressText(x, now) ?? clockOf(now - x.startedAt))
-          return (
-            <Box key={`answer-run-${x.id}`} flexDirection="row" gap={1} alignItems="center">
-              <Box flexGrow={1} flexShrink={1} minWidth={0}>
-                <Text mono size={setup.textSize} dimColor wrap="truncate-end">
-                  {`${t.stations[x.station].padEnd(column)} ${x.label}${x.task !== undefined ? ` · ${t.answer.inBackground}` : ''}`}
-                </Text>
-              </Box>
-              {Svg !== undefined && progress !== undefined ? [<Svg source={rowRibbon(progress, setup)} alt={ribbonAlt(progress, t)} width={56} height={8} />] : []}
-              <Text mono tabular size={setup.textSize} dimColor wrap="truncate-end">
-                {time}
-              </Text>
-            </Box>
-          )
-        })}
+        {long.map(x => callRow(x, 'answer-run-'))}
+        {more > 0 ? [<Text key="answer-run-more" mono size={setup.textSize} dimColor wrap="truncate-end">{t.answer.moreRunning(more)}</Text>] : []}
       </Box>,
     )
   }
-  return head
+  // The background tasks, each held in place however many calls start after it: a long one with a bar like the
+  // answer's, its time left against its usual time in this project, a short one with a row like the calls above.
+  if (tasks.shown.length > 0) {
+    const cards: RenderElement[] = [
+      <Text key="answer-bg-title" dimColor size="footnote" wrap="truncate-end">
+        {`── ${t.answer.inBackground} ──`}
+      </Text>,
+    ]
+    tasks.shown.forEach((x, i) => {
+      const card = taskLines(x, entries, now, t, folder.slice(0, 40))
+      if (!card.isLong) {
+        cards.push(callRow(x, 'answer-bg-'))
+        return
+      }
+      const color = card.isFailed ? { color: 'error' as const } : {}
+      const parts: RenderElement[] = [
+        <Box key="top" flexDirection="row" gap={2}>
+          <Box flexGrow={1} flexShrink={1} minWidth={0}>
+            <Text weight="semibold" wrap="truncate-end" {...color}>
+              {`${card.label} · ${card.status}`}
+            </Text>
+          </Box>
+          <Text dimColor tabular wrap="truncate-end">
+            {card.elapsed}
+          </Text>
+        </Box>,
+      ]
+      if (Svg !== undefined) parts.push(<Svg key="bar" source={answerBar(card.bar, setup, `bg${i}`)} alt={`${card.label}. ${card.status}. ${card.basis}`} />)
+      else if (card.bar.tone !== 'none' && card.bar.tone !== 'idle') parts.push(<Text key="bar" mono color={card.isFailed ? 'error' : card.bar.tone === 'long' ? 'warning' : 'ide'}>{barOf(card.bar.done, 30)}</Text>)
+      parts.push(
+        <Text key="basis" dimColor size="footnote" wrap="truncate-end">
+          {card.basis}
+        </Text>,
+      )
+      cards.push(
+        <Box key={`answer-bg-${x.id}`} flexDirection="column" marginTop={1}>
+          {parts}
+        </Box>,
+      )
+    })
+    if (tasks.more > 0) {
+      cards.push(
+        <Text key="answer-bg-more" mono size={setup.textSize} dimColor wrap="truncate-end">
+          {t.answer.moreBackground(tasks.more)}
+        </Text>,
+      )
+    }
+    work.push(
+      <Box key="answer-background" flexDirection="column" marginTop={1}>
+        {cards}
+      </Box>,
+    )
+  }
+  return work
 }
