@@ -102,6 +102,12 @@ export type Strings = {
     est: string
     /** A rate-limit window nearly full: its name and how much of it is used. */
     limit: (kind: string, percent: number) => string
+    /** The whole session's estimated cost, today's answers and what they cost, and the last answer: shown at rest too. */
+    session: (usd: string) => string
+    today: (n: number, usd: string) => string
+    last: (what: string) => string
+    /** How far an answer still running is past the high end of its first estimate. */
+    over: (d: string) => string
     kinds: Record<'question' | 'fix' | 'build' | 'review' | 'research' | 'test' | 'pipeline' | 'other', string>
   }
 }
@@ -201,13 +207,17 @@ const en: Strings = {
     todos: (done, total) => `${done} of ${total} todos`,
     stage: (at, of) => `stage ${at} of ${of}`,
     accuracy: (percent, n) => `±30% on ${percent}% of ${n} past`,
-    learningFrom: n => `learning from ${n} past answers`,
+    learningFrom: n => `learning from ${n} past answer${n === 1 ? '' : 's'}`,
     reading: 'reading the message…',
     running: 'running now',
     soFar: usd => `${usd} so far`,
     atEnd: (lo, hi) => `${lo}–${hi} at the end`,
     est: 'est.',
     limit: (kind, percent) => `${kind} limit ${percent}% used`,
+    session: usd => `session ${usd}`,
+    today: (n, usd) => `today ${n} answer${n === 1 ? '' : 's'} · ${usd}`,
+    last: what => `last: ${what}`,
+    over: d => `${d} past the estimate`,
     kinds: { question: 'question', fix: 'small fix', build: 'build/refactor', review: 'review', research: 'research', test: 'run/test', pipeline: 'pipeline', other: 'other' },
   },
 }
@@ -314,6 +324,10 @@ const ru: Strings = {
     atEnd: (lo, hi) => `${lo}–${hi} к концу`,
     est: 'оценка',
     limit: (kind, percent) => `лимит ${kind}: ${percent}%`,
+    session: usd => `сессия ${usd}`,
+    today: (n, usd) => `сегодня ${n} ответов · ${usd}`,
+    last: what => `последний: ${what}`,
+    over: d => `${d} сверх оценки`,
     kinds: { question: 'вопрос', fix: 'мелкая правка', build: 'разработка', review: 'ревью', research: 'исследование', test: 'тесты', pipeline: 'конвейер', other: 'другое' },
   },
 }
@@ -420,6 +434,10 @@ const es: Strings = {
     atEnd: (lo, hi) => `${lo}–${hi} al final`,
     est: 'est.',
     limit: (kind, percent) => `límite ${kind}: ${percent}% usado`,
+    session: usd => `sesión ${usd}`,
+    today: (n, usd) => `hoy ${n} respuestas · ${usd}`,
+    last: what => `último: ${what}`,
+    over: d => `${d} más de lo estimado`,
     kinds: { question: 'pregunta', fix: 'arreglo', build: 'desarrollo', review: 'revisión', research: 'investigación', test: 'pruebas', pipeline: 'pipeline', other: 'otro' },
   },
 }
@@ -526,6 +544,10 @@ const fr: Strings = {
     atEnd: (lo, hi) => `${lo}–${hi} à la fin`,
     est: 'est.',
     limit: (kind, percent) => `limite ${kind} : ${percent} % utilisés`,
+    session: usd => `session ${usd}`,
+    today: (n, usd) => `aujourd’hui ${n} réponses · ${usd}`,
+    last: what => `dernière : ${what}`,
+    over: d => `${d} au-delà de l’estimation`,
     kinds: { question: 'question', fix: 'correctif', build: 'développement', review: 'revue', research: 'recherche', test: 'tests', pipeline: 'pipeline', other: 'autre' },
   },
 }
@@ -632,6 +654,10 @@ const de: Strings = {
     atEnd: (lo, hi) => `${lo}–${hi} am Ende`,
     est: 'geschätzt',
     limit: (kind, percent) => `Limit ${kind}: ${percent} % genutzt`,
+    session: usd => `Sitzung ${usd}`,
+    today: (n, usd) => `heute ${n} Antworten · ${usd}`,
+    last: what => `zuletzt: ${what}`,
+    over: d => `${d} über der Schätzung`,
     kinds: { question: 'Frage', fix: 'kleine Korrektur', build: 'Entwicklung', review: 'Review', research: 'Recherche', test: 'Tests', pipeline: 'Pipeline', other: 'Sonstiges' },
   },
 }
@@ -738,6 +764,10 @@ const it: Strings = {
     atEnd: (lo, hi) => `${lo}–${hi} alla fine`,
     est: 'stima',
     limit: (kind, percent) => `limite ${kind}: ${percent}% usato`,
+    session: usd => `sessione ${usd}`,
+    today: (n, usd) => `oggi ${n} risposte · ${usd}`,
+    last: what => `ultima: ${what}`,
+    over: d => `${d} oltre la stima`,
     kinds: { question: 'domanda', fix: 'piccola correzione', build: 'sviluppo', review: 'revisione', research: 'ricerca', test: 'test', pipeline: 'pipeline', other: 'altro' },
   },
 }
@@ -845,6 +875,10 @@ const pt: Strings = {
     atEnd: (lo, hi) => `${lo}–${hi} ao final`,
     est: 'est.',
     limit: (kind, percent) => `limite ${kind}: ${percent}% usado`,
+    session: usd => `sessão ${usd}`,
+    today: (n, usd) => `hoje ${n} respostas · ${usd}`,
+    last: what => `última: ${what}`,
+    over: d => `${d} além da estimativa`,
     kinds: { question: 'pergunta', fix: 'correção', build: 'desenvolvimento', review: 'revisão', research: 'pesquisa', test: 'testes', pipeline: 'pipeline', other: 'outro' },
   },
 }
@@ -955,6 +989,10 @@ const vi: Strings = {
     atEnd: (lo, hi) => `${lo}–${hi} khi xong`,
     est: 'ước tính',
     limit: (kind, percent) => `giới hạn ${kind}: đã dùng ${percent}%`,
+    session: usd => `phiên ${usd}`,
+    today: (n, usd) => `hôm nay ${n} câu trả lời · ${usd}`,
+    last: what => `gần nhất: ${what}`,
+    over: d => `quá ước tính ${d}`,
     kinds: { question: 'câu hỏi', fix: 'sửa nhỏ', build: 'xây dựng', review: 'review', research: 'tìm hiểu', test: 'kiểm thử', pipeline: 'pipeline', other: 'khác' },
   },
 }

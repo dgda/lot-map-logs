@@ -5,7 +5,7 @@ import type { EngineInterface, RenderElement, RenderInputOf, RenderSurface } fro
 
 import type { Entry } from '../types'
 import { estimateOf, live, noteFirstEstimate } from './answer'
-import type { Ended, Estimate, Kind, Learned, Run, Running } from './answer'
+import type { AnswerRecord, Ended, Estimate, Kind, Learned, Run, Running } from './answer'
 import type { Setup } from './map'
 import { barOf, clockOf, progressText } from './progress'
 import { inkOf, progressFor, ribbonAlt, rowRibbon, rulesOf } from './silk'
@@ -57,33 +57,59 @@ export type AnswerLines = {
   accuracy: string
   /** What the answer cost so far and will likely cost at the end, or what it cost: an estimate, said so. */
   cost: string
-  /** A rate-limit window nearly full, or nothing. */
+  /** The fullest rate-limit window, where the account has any, and whether it is nearly full. */
   limit: string
+  isLimitHigh: boolean
   /** Where the bar's fill ends and its band of what is left starts and ends, 0 to 1 of the bar; tone of the fill. */
-  bar: { done: number; from: number; to: number; tone: 'run' | 'long' | 'wait' | 'done' | 'none' | 'idle' }
+  bar: { done: number; from: number; to: number; tone: 'run' | 'long' | 'wait' | 'done' | 'none' | 'idle'; estimatedAt?: number }
 }
 
 function accuracyOf(learned: Learned, t: Strings): string {
   return learned.accuracy.n > 0 ? t.answer.accuracy(Math.round((learned.accuracy.hits / learned.accuracy.n) * 100), learned.accuracy.n) : t.answer.learningFrom(learned.total)
 }
 
-/** What the session's estimated cost and its rate-limit windows stand at, for the head. */
-export type Money = { usd?: number; isUnknownPrice?: boolean; limits?: readonly { kind: string; percentUsed: number }[] }
+/** What the session's estimated cost and its rate-limit windows stand at, and the answers before, for the head. */
+export type Money = {
+  usd?: number
+  isUnknownPrice?: boolean
+  limits?: readonly { kind: string; percentUsed: number }[]
+  /** The last answer kept, and today's answers on this machine's clock: how many, and what they cost. */
+  recent?: { last?: AnswerRecord; today: number; todayUsd: number }
+}
 
-/** A rate-limit window this full is said on the head. */
+/** A rate-limit window this full is said in the warning colour. Below it, the fullest window is said quietly. */
 export const LIMIT_SHOWN = 80
+
+/** The last answer and today's, from the records, for the head at rest: they outlast a restart. */
+export function recentOf(history: readonly AnswerRecord[], now: number): NonNullable<Money['recent']> {
+  const day = new Date(now).toDateString()
+  const today = history.filter(r => new Date(r.at).toDateString() === day)
+  const last = history[history.length - 1]
+  return { ...(last !== undefined ? { last } : {}), today: today.length, todayUsd: today.reduce((sum, r) => sum + (r.usd ?? 0), 0) }
+}
 
 /** The head's words and bar, for the answer running now, the one that just ended, or none. */
 export function answerLines(run: Run | undefined, ended: Ended | undefined, est: Estimate | undefined, learned: Learned, t: Strings, money: Money = {}): AnswerLines {
   const accuracy = accuracyOf(learned, t)
   const fullest = [...(money.limits ?? [])].sort((a, b) => b.percentUsed - a.percentUsed)[0]
-  const limit = fullest !== undefined && fullest.percentUsed >= LIMIT_SHOWN ? t.answer.limit(fullest.kind.replace(/_/g, ' '), Math.round(fullest.percentUsed)) : ''
+  const limit = fullest !== undefined ? t.answer.limit(fullest.kind.replace(/_/g, ' '), Math.round(fullest.percentUsed)) : ''
+  const isLimitHigh = fullest !== undefined && fullest.percentUsed >= LIMIT_SHOWN
   const mark = money.isUnknownPrice === true ? '≈' : ''
+  // Always at the end of the cost line: the whole session so far and, at rest, today's answers.
+  const session = money.usd !== undefined ? [t.answer.session(`${mark}${usdText(money.usd)}`)] : []
+  const today = money.recent !== undefined && money.recent.today > 0 ? [t.answer.today(money.recent.today, usdText(money.recent.todayUsd))] : []
+  const withEst = (parts: string[]): string => (parts.length > 0 ? `${parts.join(' · ')} ${t.answer.est}` : '')
   if (run === undefined || est === undefined) {
-    if (ended === undefined) return { status: t.answer.idle, elapsed: '', basis: '', accuracy, cost: '', limit, bar: { done: 0, from: 0, to: 0, tone: 'idle' } }
+    if (ended === undefined) {
+      const last = money.recent?.last
+      const basis = last !== undefined ? t.answer.last([last.pipeline !== undefined ? pipelineText(last.pipeline) : kindsText(last.kinds, t), clockOf(last.ms), ...(last.usd !== undefined ? [usdText(last.usd)] : [])].join(' · ')) : ''
+      return { status: t.answer.idle, elapsed: '', basis, accuracy, cost: withEst([...session, ...today]), limit, isLimitHigh, bar: { done: 0, from: 0, to: 0, tone: 'idle' } }
+    }
     const was = ended.est !== undefined ? `${t.answer.estimateWas(spanOf(ended.est[0]), spanOf(ended.est[1]))} ${ended.isHit === true ? '✓' : '✗'}` : t.answer.noEstimate
-    const cost = ended.usd !== undefined ? `${mark}${usdText(ended.usd)} ${t.answer.est}` : ''
-    return { status: t.answer.doneIn(clockOf(ended.tookMs)), elapsed: '', basis: was, accuracy, cost, limit, bar: { done: 1, from: 1, to: 1, tone: 'done' } }
+    const cost = withEst([...(ended.usd !== undefined ? [`${mark}${usdText(ended.usd)}`] : []), ...session, ...today])
+    // One that took longer than its first estimate shows where that estimate ended, and the time past it.
+    const estimatedAt = ended.est !== undefined && ended.activeMs > ended.est[1] ? ended.est[1] / ended.activeMs : undefined
+    return { status: t.answer.doneIn(clockOf(ended.tookMs)), elapsed: '', basis: was, accuracy, cost, limit, isLimitHigh, bar: { done: 1, from: 1, to: 1, tone: 'done', ...(estimatedAt !== undefined ? { estimatedAt } : {}) } }
   }
   // What the answer cost so far, and at the pace it spends, what it will likely cost when the estimate says it ends.
   const soFar = money.usd !== undefined && run.usdAtStart !== undefined ? Math.max(0, money.usd - run.usdAtStart) : undefined
@@ -91,7 +117,7 @@ export function answerLines(run: Run | undefined, ended: Ended | undefined, est:
     soFar !== undefined && soFar > 0 && est.activeMs >= 15_000 && est.state === 'estimate' && est.loMs !== undefined && est.hiMs !== undefined
       ? t.answer.atEnd(`${mark}${usdText((soFar / est.activeMs) * (est.activeMs + est.loMs))}`, usdText((soFar / est.activeMs) * (est.activeMs + est.hiMs)))
       : undefined
-  const cost = soFar === undefined ? '' : [t.answer.soFar(`${mark}${usdText(soFar)}`), ...(projected !== undefined ? [projected] : [])].join(' · ') + ` ${t.answer.est}`
+  const cost = withEst([...(soFar !== undefined ? [t.answer.soFar(`${mark}${usdText(soFar)}`)] : []), ...(projected !== undefined ? [projected] : []), ...session])
   const lo = est.loMs ?? 0
   const hi = est.hiMs ?? 0
   const left = spanOf(lo) === spanOf(hi) ? t.answer.leftOne(spanOf(hi)) : t.answer.left(spanOf(lo), spanOf(hi))
@@ -114,15 +140,20 @@ export function answerLines(run: Run | undefined, ended: Ended | undefined, est:
     ...(run.folder !== '' ? [run.folder] : []),
   ].join(' · ')
   // The bar is time: what has run fills it, and the band after it is when the answer should end, low to high. A
-  // narrow band is a sure estimate. Past the usual time the fill turns amber and the band is gone.
-  const whole = est.activeMs + hi
+  // narrow band is a sure estimate. Past the high end of the first estimate a line marks where it ended and the fill
+  // past it turns amber; past the usual time with nothing left to go on, the band is gone.
+  const estimateEnd = run.est?.[1]
+  const isOver = estimateEnd !== undefined && est.activeMs > estimateEnd
+  const whole = est.state === 'long' ? est.activeMs : est.activeMs + hi
+  const estimatedAt = isOver && whole > 0 ? { estimatedAt: estimateEnd / whole } : {}
   const bar =
     est.state === 'long'
-      ? { done: 1, from: 1, to: 1, tone: 'long' as const }
+      ? { done: 1, from: 1, to: 1, tone: 'long' as const, ...estimatedAt }
       : whole > 0 && (est.state === 'estimate' || est.state === 'atLeast' || est.state === 'waiting') && hi > 0
-        ? { done: est.activeMs / whole, from: (est.activeMs + lo) / whole, to: 1, tone: est.state === 'waiting' ? ('wait' as const) : ('run' as const) }
+        ? { done: est.activeMs / whole, from: (est.activeMs + lo) / whole, to: 1, tone: est.state === 'waiting' ? ('wait' as const) : ('run' as const), ...estimatedAt }
         : { done: 0, from: 0, to: 0, tone: est.state === 'waiting' ? ('wait' as const) : ('none' as const) }
-  return { status, elapsed: t.answer.elapsed(clockOf(est.elapsedMs)), basis, accuracy, cost, limit, bar }
+  const elapsed = t.answer.elapsed(clockOf(est.elapsedMs))
+  return { status, elapsed: isOver ? `${elapsed} · ${t.answer.over(spanOf(est.activeMs - estimateEnd))}` : elapsed, basis, accuracy, cost, limit, isLimitHigh, bar }
 }
 
 const AW = 400
@@ -149,7 +180,19 @@ export function answerBar(bar: AnswerLines['bar'], setup: Pick<Setup, 'theme' | 
   } else {
     const fill = bar.tone === 'done' ? k.ok : bar.tone === 'long' ? k.late : bar.tone === 'wait' ? k.sub : k.gold
     body += rect(AW * bar.from, AW * (bar.to - bar.from), k.gold, 0.3)
-    body += rect(0, AW * Math.min(1, bar.done), fill)
+    if (bar.estimatedAt === undefined) body += rect(0, AW * Math.min(1, bar.done), fill)
+    else {
+      // Past the first estimate: the fill up to where it ended in its own colour, the time past it in a second one,
+      // amber while running and the deeper green once done, and a line where the estimate ended.
+      const at = AW * Math.min(1, bar.estimatedAt)
+      const end = AW * Math.min(1, bar.done)
+      const before = bar.tone === 'done' ? k.ok : bar.tone === 'wait' ? k.sub : k.gold
+      const past = bar.tone === 'done' ? k.deep : k.late
+      body +=
+        `<clipPath id="ab"><rect x="0" y="${AY}" width="${n1(Math.max(end, AT))}" height="${AT}" rx="${r}"/></clipPath>` +
+        `<g clip-path="url(#ab)"><rect x="0" y="${AY}" width="${n1(at)}" height="${AT}" fill="${before}"/><rect x="${n1(at)}" y="${AY}" width="${n1(Math.max(0, end - at))}" height="${AT}" fill="${past}"/></g>` +
+        `<rect x="${n1(Math.max(0, at - 0.75))}" y="0" width="1.5" height="${AH}" fill="${k.text}"/>`
+    }
   }
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${AW} ${AH}" width="${AW}" height="${AH}" preserveAspectRatio="none">${rulesOf(setup)}${body}</svg>`
 }
@@ -162,7 +205,7 @@ export async function drawAnswerHead($: EngineInterface, e: PaneInput, setup: Se
   const est = run === undefined ? undefined : estimateOf(run, now, live.learned, runningOf(entries, now))
   if (run !== undefined && est !== undefined) noteFirstEstimate(run, est)
   const usd = await usdNow($)
-  const lines = answerLines(run, live.ended, est, live.learned, t, { ...(usd !== undefined ? { usd: usd.usd, isUnknownPrice: usd.isUnknownPrice } : {}), limits: await limitsNow($) })
+  const lines = answerLines(run, live.ended, est, live.learned, t, { ...(usd !== undefined ? { usd: usd.usd, isUnknownPrice: usd.isUnknownPrice } : {}), limits: await limitsNow($), recent: recentOf(live.history, now) })
   const isTerminal = e.surface === 'terminal'
   const head: RenderElement[] = [
     <Box key="answer-status" flexDirection="row" gap={2} alignItems="flex-end">
@@ -207,7 +250,7 @@ export async function drawAnswerHead($: EngineInterface, e: PaneInput, setup: Se
             {lines.cost}
           </Text>
         </Box>
-        <Text color="warning" size="footnote" wrap="truncate-end">
+        <Text {...(lines.isLimitHigh ? { color: 'warning' as const } : { dimColor: true })} size="footnote" wrap="truncate-end">
           {lines.limit}
         </Text>
       </Box>,

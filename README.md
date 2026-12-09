@@ -54,6 +54,8 @@ A second pane, **Answer progress**, opens beside the map at a session's start, o
 - **Cost**: `$0.120 so far · $0.240–$0.360 at the end est.`, what the answer has cost and, at its pace, what it will likely cost when the estimate says it ends. Each row's card says what its call cost: a model step, a subagent's whole run, and on a message's rows the whole answer. A figure marked `≈` shared its time with other calls, whose part the total cannot tell apart. These are Claude Code's own estimates at list prices, `/cost`'s, on a subscription, an Enterprise plan or Bedrock alike: never the bill.
 - **Rate limits**: a window 80 % full or more is said at the right of the cost line, `five hour limit 86% used`. On Bedrock and other API keys there is no window to read.
 - **Accuracy**: `±30% on 71% of 24 past`, how often the first estimate came within 30 % of the time the answer took; until one has, `learning from N past answers`.
+- **Past the estimate**: once an answer runs past the high end of its first estimate, a line on the bar marks where that estimate ended and the time past it is amber, or the deeper green once done; the elapsed time says by how much, `5:35 elapsed · 2 min past the estimate`.
+- **At rest**: with no answer running the bar is a still, dashed track, and the head keeps its figures: the last answer, `last: build/refactor · 13:32 · $1.51`, the session's cost and today's, `session $5.62 · today 3 answers · $1.86 est.`, the fullest rate-limit window and the accuracy.
 
 ### Recommended options
 

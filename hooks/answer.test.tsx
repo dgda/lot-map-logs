@@ -4,7 +4,7 @@ import type { On } from 'claude-code'
 
 import { estimateOf, kindCosts, learn, newRun, noteFirstEstimate, priorOf, projectOf, recordFrom, recordOf, setTodos, reach } from './answer'
 import type { AnswerRecord, Kind } from './answer'
-import { answerBar, answerLines, runningOf, spanOf } from './answer-view'
+import { answerBar, answerLines, recentOf, runningOf, spanOf } from './answer-view'
 import { commandOf, kindsByWords, kindsFromReply } from './kinds'
 import { spendMeter, usdText } from './spend'
 import { stringsFor } from './text'
@@ -130,7 +130,7 @@ test('past answers say how often the first estimate came within 30 %', () => {
   const learned = learn([rec(['fix'], 100_000, { est: [80_000, 120_000] }), rec(['fix'], 200_000, { est: [80_000, 120_000] }), rec(['fix'], 90_000)])
   expect(learned.accuracy).toEqual({ n: 2, hits: 1 })
   expect(answerLines(undefined, undefined, undefined, learned, t).accuracy).toBe('±30% on 50% of 2 past')
-  expect(answerLines(undefined, undefined, undefined, learn([rec(['fix'], 1)]), t).accuracy).toBe('learning from 1 past answers')
+  expect(answerLines(undefined, undefined, undefined, learn([rec(['fix'], 1)]), t).accuracy).toBe('learning from 1 past answer')
 })
 
 test('an estimate reads as a person reads it', () => {
@@ -198,7 +198,8 @@ function engine(on: On, haiku: (prompt: string) => unknown = () => ({ isAnswered
   })
   on('ui.invalidate', () => ({ value: undefined }))
   on('ui.open', (_, x) => (opened.push(x.id), { value: { isPlaced: true } }) as never)
-  on('command.register', () => ({ value: { command: 'x' } }) as never)
+  const commands: string[] = []
+  on('command.register', (_, x) => (commands.push(x.name), { value: { command: x.name } }) as never)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('model.complete', (_, e) => {
     asked.push(e.prompt)
@@ -207,7 +208,7 @@ function engine(on: On, haiku: (prompt: string) => unknown = () => ({ isAnswered
   on('tool.call', (_, e) => (e.tool === 'TaskCreate' ? { result: { task: { id: '7', subject: 'x' } } } : { result: {} }) as never)
   on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
   on('turn.complete', () => ({ text: '' }))
-  return { at: (ms: number) => (now = ms), kept, asked, opened }
+  return { at: (ms: number) => (now = ms), kept, asked, opened, commands }
 }
 
 declare const setTimeout: (run: () => void, ms: number) => unknown
@@ -331,7 +332,7 @@ test('the head says what the answer cost so far and, at its pace, what it will l
   const est = { state: 'estimate' as const, activeMs: 60_000, elapsedMs: 60_000, loMs: 60_000, hiMs: 120_000, basis: 'kind' as const }
   const lines = answerLines(run, undefined, est, learn([]), t, { usd: 1.12, limits: [] })
   // 12 cents in a minute: 24 to 36 cents for two to three minutes.
-  expect(lines.cost).toBe('$0.120 so far · $0.240–$0.360 at the end est.')
+  expect(lines.cost).toBe('$0.120 so far · $0.240–$0.360 at the end · session $1.12 est.')
   expect(lines.limit).toBe('')
   // A model with no known price is in the total: the figures are marked.
   expect(answerLines(run, undefined, est, learn([]), t, { usd: 1.12, isUnknownPrice: true }).cost.startsWith('≈$0.120')).toBe(true)
@@ -339,10 +340,14 @@ test('the head says what the answer cost so far and, at its pace, what it will l
   expect(answerLines(undefined, { tookMs: 90_000, activeMs: 90_000, usd: 0.42 }, undefined, learn([]), t).cost).toBe('$0.420 est.')
 })
 
-test('a rate-limit window nearly full is said on the head', () => {
+test('the fullest rate-limit window is always said on the head, in the warning colour once nearly full', () => {
   const lines = answerLines(undefined, undefined, undefined, learn([]), t, { limits: [{ kind: 'five_hour', percentUsed: 86.4 }, { kind: 'seven_day', percentUsed: 40 }] })
   expect(lines.limit).toBe('five hour limit 86% used')
-  expect(answerLines(undefined, undefined, undefined, learn([]), t, { limits: [{ kind: 'five_hour', percentUsed: 79 }] }).limit).toBe('')
+  expect(lines.isLimitHigh).toBe(true)
+  // Below 80 % the fullest window is still said, quietly.
+  const low = answerLines(undefined, undefined, undefined, learn([]), t, { limits: [{ kind: 'five_hour', percentUsed: 34 }] })
+  expect(low.limit).toBe('five hour limit 34% used')
+  expect(low.isLimitHigh).toBe(false)
 })
 
 test('a call\'s cost is how far the total moved while it ran, marked as shared where another ran beside it', () => {
@@ -381,7 +386,7 @@ test('a model step\'s card says what it cost, and the answer leaves its cost in 
   await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
   expect((e.kept.get('answerHistory') as AnswerRecord[])[0]?.usd).toBe(0.031)
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /^\$0\.031 est\.$/ }))).toBeDefined()
+  expect((await ui.find({ type: 'Text', text: /^\$0\.031 · session \$1\.03 · today 1 answer · \$0\.031 est\.$/ }))).toBeDefined()
   // The model step's row, pressed, opens its card, which says what the step cost.
   const rows = (await ui.findAll({ type: 'Button' })).filter(b => String(b.props.key).startsWith('detail-'))
   const stepRow = rows.find(b => /opus 5\.5/.test(b.text ?? ''))
@@ -484,4 +489,89 @@ test('with no answer running the bar is an empty dashed track that stands still,
   const reading = answerLines(run, undefined, estimateOf(run, 1_000, learn([]), []), learn([]), t)
   expect(reading.status).toBe('reading the message…')
   expect(answerBar(reading.bar, ink)).toContain('<animate')
+})
+
+test('at rest the head keeps the session\'s cost, today\'s answers and the last answer, from the records, a restart included', () => {
+  const now = Date.UTC(2026, 11, 9, 4, 0, 0)
+  const history: AnswerRecord[] = [
+    rec(['question'], 40_000, { at: now - 3 * 86_400_000, usd: 0.05 }),
+    rec(['fix', 'test'], 200_000, { at: now - 3_600_000, usd: 0.3 }),
+    rec(['build'], 812_000, { at: now - 600_000, usd: 1.51 }),
+  ]
+  const lines = answerLines(undefined, undefined, undefined, learn(history), t, { usd: 5.62, limits: [{ kind: 'five_hour', percentUsed: 41 }], recent: recentOf(history, now) })
+  expect(lines.status).toBe('No answer running. Send a message to start one.')
+  expect(lines.basis).toBe('last: build/refactor · 13:32 · $1.51')
+  expect(lines.cost).toBe('session $5.62 · today 2 answers · $1.81 est.')
+  expect(lines.limit).toBe('five hour limit 41% used')
+  // Just after an answer: what it cost, then the session and the day.
+  const done = answerLines(undefined, { tookMs: 812_000, activeMs: 812_000, usd: 1.51 }, undefined, learn(history), t, { usd: 5.62, recent: recentOf(history, now) })
+  expect(done.cost).toBe('$1.51 · session $5.62 · today 2 answers · $1.81 est.')
+})
+
+test('past the first estimate the bar marks where it ended with a line, and the time past it in amber', () => {
+  const ink = { theme: 'dark' as const, colors: {}, motion: 'full' as const }
+  const run = newRun(0, '/work/solo')
+  run.kinds = ['fix']
+  run.kindsFrom = 'haiku'
+  run.est = [60_000, 120_000]
+  // Still estimating, at three minutes: a minute past the estimate's high end, half a minute to go.
+  const over = answerLines(run, undefined, { state: 'estimate', activeMs: 180_000, elapsedMs: 180_000, loMs: 20_000, hiMs: 30_000, basis: 'todos' }, learn([]), t)
+  expect(over.elapsed).toBe('3:00 elapsed · 1 min past the estimate')
+  expect(Math.round((over.bar.estimatedAt ?? 0) * 100)).toBe(57)
+  const svg = answerBar(over.bar, ink)
+  expect(svg).toContain('#e8923f')
+  expect(svg).toContain('width="1.5"')
+  // Inside the estimate: no line, nothing amber.
+  const inside = answerLines(run, undefined, { state: 'estimate', activeMs: 90_000, elapsedMs: 90_000, loMs: 10_000, hiMs: 30_000, basis: 'todos' }, learn([]), t)
+  expect(inside.bar.estimatedAt).toBeUndefined()
+  expect(inside.elapsed).toBe('1:30 elapsed')
+  // Done, longer than estimated: green to the line, the deeper green past it.
+  const done = answerLines(undefined, { tookMs: 240_000, activeMs: 240_000, est: [60_000, 120_000], isHit: false }, undefined, learn([]), t)
+  expect(done.bar.estimatedAt).toBe(0.5)
+  expect(answerBar(done.bar, ink)).toContain('#4e9a66')
+})
+
+// ---- a new user's first session -----------------------------------------------------------------
+
+test('a new user\'s first session, with no options set and an empty store, has every feature on, and the next session reads back the first answer', async ($, on) => {
+  const e = engine(on)
+  let roster: string[] = []
+  on('session.surfaces', () => ({ value: roster }) as never)
+  on('session.attach', (_, x) => ({ clientId: x.clientId }) as never)
+  costs(on)
+  // The desktop app starts the session before its window joins: nothing opens yet, and both panes open when it does.
+  await $.session.start({ cwd: '/work/solo', surface: 'desktop', isInteractive: true })
+  expect(e.opened).toEqual([])
+  expect(e.commands).toEqual(['lot-map', 'lot-map-log', 'lot-map-progress'])
+  roster = ['desktop']
+  await $.session.attach({ clientId: 'c1', surface: 'desktop' } as never)
+  expect(e.opened).toEqual(['lot-map', 'lot-map-progress'])
+  // The map pane: its list fills the pane, and both panes' buttons are there.
+  const map = await $.ui.mount({ ...PANE, requestId: 'lot-map', surface: 'desktop' })
+  expect((await map.findAll({ type: 'Button' })).map(b => b.props.key)).toEqual(['open-log', 'open-answer'])
+  await map.unmount()
+  // The answer progress pane at rest, with nothing learned yet.
+  let pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await pane.find({ type: 'Text', text: /^No answer running/ })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /learning from 0 past answers/ })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: /session \$1\.00/ })).toBeDefined()
+  await pane.unmount()
+  // A first answer: read by Haiku, estimated as learning, kept as a record.
+  await $.turn.start({ text: 'fix the typo and run the tests', turnId: 't1' } as never)
+  await settle()
+  pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await pane.find({ type: 'Text', text: /^learning how long answers take$/ })).toBeDefined()
+  await pane.unmount()
+  // A row pressed opens its card, as rowDetails is on.
+  const log = await $.ui.mount({ ...PANE, requestId: 'lot-map-log', surface: 'desktop' })
+  expect((await log.findAll({ type: 'Button' })).some(b => String(b.props.key).startsWith('detail-'))).toBe(true)
+  await log.unmount()
+  e.at(1_045_000)
+  await $.turn.complete({ answer: 'ok', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
+  expect((e.kept.get('answerHistory') as AnswerRecord[]).length).toBe(1)
+  // The next session, as after a restart: the record is read back, and the pane says what the last answer was.
+  await $.session.start({ cwd: '/work/solo', surface: 'desktop', isInteractive: true })
+  pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await pane.find({ type: 'Text', text: /learning from 1 past answer/ })).toBeDefined()
+  await pane.unmount()
 })

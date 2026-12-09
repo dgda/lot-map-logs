@@ -2,6 +2,12 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.15.0-logs.4 (2026-12-09)
+
+- At rest the answer progress head keeps its figures: the last answer (its kinds, time and cost, read back from the records after a restart), the session's estimated cost and today's answers and their cost, the fullest rate-limit window and the accuracy. The session's cost stands at the end of the cost line in every state.
+- The fullest rate-limit window is always said where the account has one: quietly below 80 %, in the warning colour from it.
+- Past the high end of an answer's first estimate, the bar marks where it ended with a line and fills the time past it in amber, or the deeper green once done, and the elapsed time says how far past it is.
+
 ## 0.15.0-logs.3 (2026-12-09)
 
 - With no answer running, the answer progress bar is an empty dashed track that stands still, instead of the gliding segment that reads as something loading. The glide is kept for a message still being read.
