@@ -2,6 +2,15 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.15.0-logs.1 (2026-12-09)
+
+- An answer progress pane, opened beside the map at a session's start and with `/lot-map-progress`: how long the answer to your message will take, subagents and all, as a range of time left over a bar, with the newest rows under it. It rests on Claude's todo list first, then a pipeline's stages, then how long messages of the same kind took before, in the same project and then any; calls running now set the least it can be. Time waiting on you does not count.
+- It learns: each answer that ends leaves a record of labels and numbers in the plugin's store, the last 500, so the estimates survive a restart. Haiku reads each message's kinds of work, through your own session, and a message of several parts is the sum of what each part costs; with `answerKinds: words` word lists read it instead and nothing is sent. Skills, workflows and commands listed in `pipelines` are estimated stage by stage from their earlier runs. The pane says how often its first estimate came within 30 %.
+- Cost: the pane says what the answer has cost and will likely cost at the end, and a row's card what its model step, subagent or whole answer cost, as Claude Code estimates it at list prices, on a subscription, an Enterprise plan or Bedrock alike.
+- Rate limits: Haiku is left alone while a rate-limit window is 90 % full and for ten minutes after it answers that it is limited or overloaded, and a window 80 % full is said on the pane. An answer that died on an API error leaves no record.
+- An `Answer progress ↗` button beside `Work log ↗` in the map pane opens the answer progress again after it was closed.
+- New options: `answerPane` (on), `answerKinds` (`haiku`), `pipelines`.
+
 ## 0.14.2-logs.6 (2026-12-08)
 
 - The fork's features are on in a new install: `rowDetails` is on and `logRows` is `fill` by default. Set `rowDetails` off or `logRows` to `16` for upstream's behaviour.

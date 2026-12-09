@@ -38,6 +38,10 @@ export type Entry = {
   tokens?: number
   /** The growth was one step's, shared evenly with the other calls of that step: shown with `~`. */
   shared?: boolean
+  /** About what the call cost in US dollars, as Claude Code estimates it: a model step, a subagent, a whole answer. A number, never content. */
+  usd?: number
+  /** Other calls ran beside it, so its cost is the session's total over that time, theirs included: shown with `≈`. */
+  usdShared?: boolean
 }
 
 export type Board = {

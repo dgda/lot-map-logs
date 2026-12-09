@@ -55,6 +55,12 @@ export type Setup = {
   contextCost: boolean
   /** Keeps what each call carried, in memory for the session, so a pressed row opens it in a pane of its own. */
   rowDetails: boolean
+  /** Whether the answer progress pane opens with the map: how long the answer running now will take, learned from the ones before. */
+  answerPane: boolean
+  /** How a message's kinds of work are read for its estimate: by Haiku, through the session's own client, or by word lists alone. */
+  answerKinds: 'haiku' | 'words'
+  /** Commands and skills the person runs as pipelines, by their key (`make release`, `npm run deploy`) or a skill's name. */
+  pipelines: readonly string[]
   /** What the ring and its percentage measure the context against: the model's whole window, or the auto-compact window where it is smaller. */
   contextWindow: 'model' | 'compaction'
   theme: 'auto' | 'dark' | 'light'
@@ -132,6 +138,9 @@ export function setupFrom(options: Readonly<Record<string, unknown>> = {}): Setu
     subagentNames: flag(options.subagentNames, false),
     contextCost: flag(options.contextCost, false),
     rowDetails: flag(options.rowDetails, true),
+    answerPane: flag(options.answerPane, true),
+    answerKinds: options.answerKinds === 'words' ? 'words' : 'haiku',
+    pipelines: list(options.pipelines).map(x => clean(x, 64)).filter(x => x !== '').slice(0, 64),
     contextWindow: options.contextWindow === 'compaction' ? 'compaction' : 'model',
     theme: options.theme === 'dark' || options.theme === 'light' ? options.theme : 'auto',
     background: options.background === 'transparent' ? 'transparent' : 'solid',

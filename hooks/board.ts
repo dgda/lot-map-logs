@@ -114,7 +114,7 @@ export async function begin($: EngineInterface, start: Start): Promise<string | 
   })
 }
 
-export async function finish($: EngineInterface, id: string | undefined, status: Status, patch?: Pick<Board, 'context'>, more?: Pick<Entry, 'exitCode'>): Promise<void> {
+export async function finish($: EngineInterface, id: string | undefined, status: Status, patch?: Pick<Board, 'context'>, more?: Partial<Pick<Entry, 'exitCode' | 'usd' | 'usdShared'>>): Promise<void> {
   if (id === undefined) return
   await quietly(async () => {
     const now = await $.clock.now()

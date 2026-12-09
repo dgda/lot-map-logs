@@ -617,7 +617,8 @@ async function openedWith(...[$, on]: Parameters<TestBody>): Promise<unknown[]> 
   on('clock.now', () => ({ value: 1_000_000 }))
   on('command.register', () => ({ value: { command: 'lot-map' } }))
   on('ui.open', (_, e) => {
-    asked.push('backgroundColor' in e ? e.backgroundColor : 'none')
+    // The map's pane; the answer progress pane beside it opens the same way, with the same background.
+    if (e.id === 'lot-map') asked.push('backgroundColor' in e ? e.backgroundColor : 'none')
     return { value: { isPlaced: true } }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -1399,7 +1400,7 @@ test('a row is one line: its words are cut at the edge, its time has a column, a
     expect(row?.props.wrap).toBe('truncate-end')
     expect(row?.props.size).toBe('body')
     // A short label has nothing to open; the long one has one control, and a press turns its row to wrapping and back.
-    const controls = (await ui.findAll({ type: 'Button' })).filter(b => b.props.key !== 'open-log')
+    const controls = (await ui.findAll({ type: 'Button' })).filter(b => b.props.key !== 'open-log' && b.props.key !== 'open-answer')
     expect(controls.length).toBe(1)
     const key = String(controls[0]?.props.key)
     await ui.press({ key })
@@ -1452,13 +1453,13 @@ function fakeStore(on: (pattern: never, hook: never) => void): Map<string, unkno
   return kept
 }
 
-test('on vscode the zoom buttons and the Work log share the line of now, and the desktop pane has the Work log alone', async ($, on) => {
+test('on vscode the zoom buttons, the Work log and the answer progress share the line of now, and the desktop pane has the two panes\' buttons alone', async ($, on) => {
   on('clock.now', () => ({ value: 1_000_000 }))
   const desktop = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await desktop.findAll({ type: 'Button' })).map(b => b.props.key)).toEqual(['open-log'])
+  expect((await desktop.findAll({ type: 'Button' })).map(b => b.props.key)).toEqual(['open-log', 'open-answer'])
   await desktop.unmount()
   const editor = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  expect((await editor.findAll({ type: 'Button' })).map(b => b.props.label)).toEqual(['Zoom out', 'Zoom in', 'Hide map', 'Work log ↗'])
+  expect((await editor.findAll({ type: 'Button' })).map(b => b.props.label)).toEqual(['Zoom out', 'Zoom in', 'Hide map', 'Work log ↗', 'Answer progress ↗'])
   // One row holds the line of now and the buttons: they take no row of their own.
   const line = (await editor.findAll({ type: 'Box' })).find(b => b.props.flexDirection === 'row' && /Nothing yet|Nothing is running/.test(b.text ?? '') && /Zoom out/.test(b.text ?? ''))
   expect(line).toBeDefined()
@@ -2150,8 +2151,8 @@ test('with no surface attached at the start the pane is not opened; it opens whe
   on('clock.now', () => ({ value: 1_000_000 }))
   on('command.register', () => ({ value: { command: 'lot-map' } }))
   on('session.surfaces', () => ({ value: roster }) as never)
-  on('ui.open', () => {
-    opens++
+  on('ui.open', (_, e) => {
+    if (e.id === 'lot-map') opens++
     return { value: roster.length > 0 ? { isPlaced: true } : { isPlaced: false, reason: 'no-surface' } } as never
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -2170,14 +2171,18 @@ test('with a surface attached at the start the pane is opened at once', async ($
   on('clock.now', () => ({ value: 1_000_000 }))
   on('command.register', () => ({ value: { command: 'lot-map' } }))
   on('session.surfaces', () => ({ value: ['terminal'] }) as never)
-  on('ui.open', () => {
+  const ids: string[] = []
+  on('ui.open', (_, e) => {
     opens++
+    ids.push(e.id)
     return { value: { isPlaced: true } }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
-  expect(opens).toBe(1)
+  // The map, and the answer progress pane beside it.
+  expect(opens).toBe(2)
+  expect(ids).toEqual(['lot-map', 'lot-map-progress'])
 })
 
 test('with openAtStart off the pane opens on the command alone, and the map holds what came before', { options: { openAtStart: false } }, async ($, on) => {

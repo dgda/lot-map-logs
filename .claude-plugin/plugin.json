@@ -1,6 +1,6 @@
 {
   "name": "lot-map-logs",
-  "version": "0.14.2-logs.6",
+  "version": "0.15.0-logs.1",
   "description": "A fork of lot-map: the live map beside the chat, with progress for every call, a scrolling work log and a card of what each call carried",
   "author": {
     "name": "dgda, from lot-map by Aleksei Volodin",
@@ -129,6 +129,29 @@
       "title": "Open a row to read what its call carried",
       "default": true,
       "description": "Pressing a row in the desktop app opens a pane with what its call carried: a tool's input and answer, a message, a model step's words. Held in memory for the session alone, never written to disk: the newest 400 calls, each part cut at 20,000 characters. On by default; off, the mod keeps names alone."
+    },
+    "answerPane": {
+      "type": "boolean",
+      "title": "Answer progress pane",
+      "default": true,
+      "description": "A pane that opens with the map and says how long the answer running now will take: its todos, its pipeline's stages and the calls running, against how long answers like it took before. It learns from each answer that ends, keeping its kinds of work, a pipeline's name, a hash of the project folder and its times, never the message. Off, nothing is learned and the pane does not open."
+    },
+    "answerKinds": {
+      "type": "string",
+      "title": "How a message's kind is read",
+      "options": [
+        "haiku",
+        "words"
+      ],
+      "default": "haiku",
+      "description": "How the answer progress pane reads what a message asks for, to estimate it from answers like it: haiku, a short call to Haiku through your own session for each message (some 150 tokens, billed as the session is), which sends Haiku the message and keeps only the kinds it answers; or words, word lists read on your machine, with no call."
+    },
+    "pipelines": {
+      "type": "string",
+      "multiple": true,
+      "title": "Pipelines",
+      "default": [],
+      "description": "Commands you run as pipelines, as the answer progress pane names them (make release, npm run deploy), so an answer that runs one is estimated from that command's past runs, stage by stage. Skills and workflows count as pipelines without being listed."
     },
     "contextWindow": {
       "type": "string",

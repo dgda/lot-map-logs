@@ -13,6 +13,11 @@ import { SHELL_TOOLS, exitCodeOf, expectedMs, remember, toolKey } from './progre
 import { AFTER_MS } from './silk'
 import { readBoard } from './board'
 import { terminalMap } from './terminal'
+import { HISTORY, endedOf, estimateOf, learn, live, milestoneOf, newRun, noteFirstEstimate, pipelineOf, reach, readHistory, recordOf, setTodos, writeHistory } from './answer'
+import type { Run, TodoStatus } from './answer'
+import { ANSWER_PANE, runningOf } from './answer-view'
+import { LIMIT_SPARED, commandOf, kindsByHaiku, kindsByWords } from './kinds'
+import { limitsNow, spendMeter, usdNow } from './spend'
 
 const PANE = 'lot-map'
 /** How many subagents' names are kept for their rows. */
@@ -79,7 +84,12 @@ async function progressTick($: EngineInterface): Promise<void> {
   const now = await $.clock.now()
   const running = b.entries.filter(x => x.status === 'run' && (x.key !== undefined || x.task?.startsWith(TERMINAL_TASK) === true))
   const isSaying = b.entries.some(x => x.station === 'shell' && x.key !== undefined && x.endedAt !== undefined && now - x.endedAt <= AFTER_MS + PROGRESS_TICK_MS)
-  if (running.length === 0 && !isSaying) {
+  // An answer running keeps the pane moving too, between its calls and while it waits on the person.
+  if (live.run !== undefined) {
+    await noteWaiting($, live.run, now)
+    noteFirstEstimate(live.run, estimateOf(live.run, now, live.learned, runningOf(b.entries, now)))
+  }
+  if (running.length === 0 && !isSaying && live.run === undefined) {
     ticker?.cancel()
     ticker = undefined
     return
@@ -95,6 +105,20 @@ async function progressTick($: EngineInterface): Promise<void> {
   $.ui.invalidate('ui.render')
 }
 
+/**
+ * Time the answer waits on the person, a permission prompt or a question, is no part of its working time. Read from
+ * the session's state at each tick: a Claude Code that does not say it leaves the wait in the working time.
+ */
+async function noteWaiting($: EngineInterface, run: Run, now: number): Promise<void> {
+  const info = await quietly(() => $.session.info())
+  const status = (info as { state?: { status?: unknown } } | undefined)?.state?.status
+  if (status === 'waiting' && run.waitingSince === undefined) run.waitingSince = now
+  else if (status !== 'waiting' && status !== undefined && run.waitingSince !== undefined) {
+    run.waitedMs += now - run.waitingSince
+    run.waitingSince = undefined
+  }
+}
+
 function watchProgress($: EngineInterface): void {
   if (ticker !== undefined) return
   // A refused interval costs the motion alone: the rows and the ring still say where the command was at each drawing.
@@ -103,6 +127,49 @@ function watchProgress($: EngineInterface): void {
   } catch {
     ticker = undefined
   }
+}
+
+/**
+ * What kinds of work the message that started `run` asks for: a slash command names its pipeline; otherwise Haiku
+ * reads it, or the word lists do. The text is read here and dropped; only the kinds stay, on the run.
+ */
+async function readKinds($: EngineInterface, run: Run, text: string, setup: Setup): Promise<void> {
+  const command = commandOf(text)
+  if (command !== undefined) {
+    run.kinds = ['pipeline']
+    run.kindsFrom = 'command'
+    run.pipeline = command
+    reach(run, command, run.startedAt)
+  } else {
+    // Haiku reads it unless a rate-limit window is nearly full, or Haiku said a while ago that it was limited.
+    const isSpared = setup.answerKinds === 'haiku' && (await limitsNow($)).some(l => l.percentUsed >= LIMIT_SPARED)
+    const byHaiku = setup.answerKinds === 'haiku' && !isSpared ? await quietly(async () => kindsByHaiku($, text, await $.clock.now())) : undefined
+    if (live.run !== run) return
+    run.kinds = byHaiku ?? kindsByWords(text)
+    run.kindsFrom = byHaiku !== undefined ? 'haiku' : 'words'
+  }
+  $.ui.invalidate('ui.render')
+}
+
+/** The todo list after a call that writes it: TodoWrite's whole list, or one task created or updated. Counts alone. */
+function todosAfter(run: Run, tool: string, input: Record<string, unknown>, result: unknown): Map<string, TodoStatus> | undefined {
+  const isStatus = (v: unknown): v is TodoStatus => v === 'pending' || v === 'in_progress' || v === 'completed'
+  if (tool === 'TodoWrite' && Array.isArray(input.todos)) {
+    return new Map(input.todos.map((x, i) => [`w${i}`, isStatus((x as { status?: unknown } | null)?.status) ? (x as { status: TodoStatus }).status : 'pending']))
+  }
+  if (tool === 'TaskCreate') {
+    const id = (result as { task?: { id?: unknown } } | null)?.task?.id
+    return typeof id === 'string' || typeof id === 'number' ? new Map([...run.todos, [`t${String(id)}`, 'pending']]) : undefined
+  }
+  if (tool === 'TaskUpdate' && (typeof input.taskId === 'string' || typeof input.taskId === 'number')) {
+    const id = `t${String(input.taskId)}`
+    const next = new Map(run.todos)
+    if (input.status === 'deleted') next.delete(id)
+    else if (isStatus(input.status)) next.set(id, input.status)
+    else return undefined
+    return next
+  }
+  return undefined
 }
 
 export const register: Register = (on, options) => {
@@ -126,22 +193,39 @@ export const register: Register = (on, options) => {
   // The pane as it is opened: with `paneBackground` set, the surface paints that under it, or nothing.
   const pane = { id: PANE, title: t.title, ...(setup.paneBackground === 'theme' ? {} : { backgroundColor: setup.paneBackground }) }
 
+  // The answer progress pane, opened beside the map.
+  const answerPane = { id: ANSWER_PANE, title: t.answer.title, ...(setup.paneBackground === 'theme' ? {} : { backgroundColor: setup.paneBackground }) }
+
   // In a terminal, the map above the rows, as a picture or in braille dots, for a person who asked for it.
   const above = terminalMap(setup)
 
   // With `contextCost`: which calls each step of the main loop answered, and what the context grew by over it.
   const costs = stepCosts(setup.contextCost)
 
+  // What model steps and subagents cost, in dollars, as the session's estimated total moved while each ran.
+  const spend = spendMeter()
 
   on('session.start', async ($, e, next) => {
     await quietly(() => $.command.register({ name: 'lot-map', description: t.command }))
     await quietly(() => $.command.register({ name: 'lot-map-log', description: t.progress.logCommand }))
+    if (setup.answerPane) await quietly(() => $.command.register({ name: 'lot-map-progress', description: t.answer.command }))
+    // The answers before, from the store: what the estimates learn from, a restart included.
+    live.cwd = e.cwd
+    if (setup.answerPane) {
+      await quietly(async () => {
+        live.history = await readHistory($)
+        live.learned = learn(live.history)
+      })
+    }
     // Where no surface is attached yet, as in the desktop app at its start, an open has nowhere to go and the
     // engine says so in the transcript. The pane is opened once a surface joins instead. If the roster cannot
     // be read, the open is tried as before. With `openAtStart` off the pane waits for `/lot-map`.
     if (setup.openAtStart) {
       const surfaces = await quietly(() => $.session.surfaces())
-      if (surfaces === undefined || surfaces.length > 0) void quietly(() => $.ui.open(pane))
+      if (surfaces === undefined || surfaces.length > 0) {
+        void quietly(() => $.ui.open(pane))
+        if (setup.answerPane) void quietly(() => $.ui.open(answerPane))
+      }
     }
     await quietly(async () => {
       const minimized = (await $.store.get('paneMin')) === true
@@ -162,6 +246,7 @@ export const register: Register = (on, options) => {
 
   on('session.attach', async ($, e, next) => {
     if (setup.openAtStart) void quietly(() => $.ui.open(pane))
+    if (setup.openAtStart && setup.answerPane) void quietly(() => $.ui.open(answerPane))
     return next(e)
   })
 
@@ -193,6 +278,16 @@ export const register: Register = (on, options) => {
       const said = await begin($, { station: 'you', label: t.newMessage, from: 'inbound', status: 'ok' })
       askedRow = said
       if (setup.rowDetails) keepDetail(said, { input: e.text })
+      // A new answer to estimate: its kinds are read from the message, which is not kept.
+      if (setup.answerPane && askedAt !== undefined) {
+        const run = newRun(askedAt, live.cwd)
+        const usd = await usdNow($)
+        if (usd !== undefined) run.usdAtStart = usd.usd
+        live.run = run
+        live.ended = undefined
+        void quietly(() => readKinds($, run, e.text, setup))
+        watchProgress($)
+      }
     }
     return next(e)
   })
@@ -236,6 +331,7 @@ export const register: Register = (on, options) => {
     }
     // The calls whose answers this step is sent with: those made since the last step. A call this step starts is the next one's.
     const answered = isMain ? costs.stepStarted() : []
+    if (isMain && live.run !== undefined) live.run.steps += 1
     const stepKey = `step:${shortModel(e.model)}`
     const stepExpected = await quietly(() => expectedMs($, stepKey))
     const id = await begin($, {
@@ -248,21 +344,23 @@ export const register: Register = (on, options) => {
       ...(isMain ? { patch: { model: clean(e.model, 60), step: e.index + 1 } } : { agentId: e.agentId }),
     })
     watchProgress($)
+    spend.start(id, (await usdNow($))?.usd)
     try {
       const stepped = yield* next(e)
       if (setup.rowDetails) keepDetail(id, { output: [stepped.answer, ...(stepped.toolUses ?? []).map(u => `→ ${(u as { name?: string }).name ?? ''}`)].filter(Boolean).join('\n') })
       return stepped
     } finally {
+      const spent = spend.end(id, (await usdNow($))?.usd)
       if (isMain) {
         if (setup.contextWindow === 'compaction' && measuredFor !== e.model) {
           measuredFor = e.model
           compactionWindow = await compactionWindowOf($)
         }
         const context = await contextOf($, compactionWindow)
-        await finish($, id, 'ok', context.patch)
+        await finish($, id, 'ok', context.patch, spent)
         await charge($, costs.stepEnded(answered, context.tokens))
       } else {
-        await finish($, id, 'ok')
+        await finish($, id, 'ok', undefined, spent)
       }
     }
   })
@@ -296,6 +394,28 @@ export const register: Register = (on, options) => {
         ...(answerMs !== undefined ? { key: TURN_KEY, ...(answerExpected !== undefined ? { expectedMs: answerExpected } : {}) } : {}),
       })
       if (answerMs !== undefined) await quietly(() => remember($, TURN_KEY, answerMs))
+      // The answer leaves its record, and the next estimates learn from it; an interrupted one leaves none.
+      // One that died on an API error, retries spent on a rate limit among them, leaves none either: its time says
+      // nothing about how long such a message takes.
+      const run = live.run
+      live.run = undefined
+      const usdEnd = run !== undefined ? (await usdNow($))?.usd : undefined
+      const answerUsd = run?.usdAtStart !== undefined && usdEnd !== undefined ? Math.max(0, usdEnd - run.usdAtStart) : undefined
+      if (run !== undefined && !e.isAborted && e.reason !== 'error' && now !== undefined && setup.answerPane) {
+        const record = recordOf(run, now, usdEnd)
+        live.history = [...live.history, record].slice(-HISTORY)
+        live.learned = learn(live.history)
+        live.ended = endedOf(record)
+        await quietly(() => writeHistory($, live.history))
+      } else {
+        live.ended = undefined
+      }
+      // The message's row and the answer's row say what the whole answer cost.
+      if (answerUsd !== undefined) {
+        const rows = new Set([askedRow, answered2].filter((x): x is string => x !== undefined))
+        await quietly(() => change($, b => ({ ...b, entries: b.entries.map(x => (rows.has(x.id) ? { ...x, usd: answerUsd } : x)) })))
+      }
+      $.ui.invalidate('ui.render')
       if (setup.rowDetails) {
         keepDetail(answered2, { output: e.answer })
         keepDetail(askedRow, { output: e.answer })
@@ -329,11 +449,40 @@ export const register: Register = (on, options) => {
     })
     if (key !== undefined) watchProgress($)
     if (setup.rowDetails) keepDetail(id, { tool: e.tool, input: textOf(inputOf(input)) })
+    // The answer's pipeline, its stages and its subagents, from the main loop's calls: names and keys alone.
+    const run = live.run
+    if (run !== undefined && e.agentId === undefined) {
+      await quietly(async () => {
+        const now = await $.clock.now()
+        const shell = SHELL_TOOLS.has(e.tool) ? key : undefined
+        if (e.tool === 'Agent') run.subagents += 1
+        const pipeline = pipelineOf(e.tool, input, shell, setup.pipelines)
+        if (pipeline !== undefined && run.pipeline === undefined) run.pipeline = pipeline
+        if (run.pipeline !== undefined) {
+          const milestone = milestoneOf(e.tool, input, shell ?? (e.tool === 'Agent' ? key : undefined), setup.pipelines)
+          if (milestone !== undefined) reach(run, milestone, now)
+        }
+      })
+    }
     // A subagent's calls fill its own context, which the engine does not report: only the main loop's are counted.
     if (id !== undefined && e.agentId === undefined) costs.called(id)
+    // A subagent's cost is what its whole run moved the total by.
+    if (e.tool === 'Agent') spend.start(id, (await usdNow($))?.usd)
     try {
       const ran = await next(e)
+      const spent = e.tool === 'Agent' ? spend.end(id, (await usdNow($))?.usd) : undefined
       if (setup.rowDetails) keepDetail(id, { output: ran.deny ?? ran.text ?? textOf(ran.result) })
+      // The todo list, by its counts: what the bar fills by, from the main loop or a subagent, which share the list.
+      if (live.run !== undefined && ran.deny === undefined && ran.isError !== true) {
+        const run2 = live.run
+        await quietly(async () => {
+          const todos = todosAfter(run2, e.tool, input, ran.result)
+          if (todos !== undefined) {
+            setTodos(run2, todos, await $.clock.now())
+            $.ui.invalidate('ui.render')
+          }
+        })
+      }
       const wasRefused = ran.deny !== undefined || (e.tool_use_id !== undefined && refused.delete(e.tool_use_id))
       // A command typed into the Terminal panel answers once it is typed: its row stays open under its tab.
       const tab = e.tool === 'mcp__terminal__run_in_terminal' && !wasRefused && ran.isError !== true ? /"tab_id"\s*:\s*"([\w-]{1,64})"/.exec(ran.text ?? '')?.[1] : undefined
@@ -346,9 +495,10 @@ export const register: Register = (on, options) => {
       const stopped = wasRefused || ran.isError === true || e.tool !== 'TaskStop' ? undefined : stopOf(ran.result)
       if (stopped !== undefined) await settle($, stopped, 'ok')
       const code = ran.isError === true && SHELL_TOOLS.has(e.tool) ? exitCodeOf(ran.text) : undefined
-      await finish($, id, wasRefused ? 'block' : ran.isError === true ? 'err' : 'ok', undefined, code !== undefined ? { exitCode: code } : undefined)
+      await finish($, id, wasRefused ? 'block' : ran.isError === true ? 'err' : 'ok', undefined, { ...(code !== undefined ? { exitCode: code } : {}), ...spent })
       return ran
     } catch (failure) {
+      spend.end(id, undefined)
       await finish($, id, 'err')
       throw failure
     }
@@ -440,6 +590,13 @@ export const register: Register = (on, options) => {
   // The card of a row pressed under the map, in a pane of its own that Escape closes; closed, the card is forgotten.
   on('ui.render', { component: 'Pane', requestId: DETAIL_PANE }, ($, e) => drawPane($, e, setup, above, 'detail'))
   on('ui.close', { id: DETAIL_PANE }, ($, e, next) => (forgetDetailPane($), next(e)))
+  if (setup.answerPane) {
+    on('ui.render', { component: 'Pane', requestId: ANSWER_PANE }, ($, e) => drawPane($, e, setup, above, 'answer'))
+    on('command.run', { command: 'lot-map-progress' }, async $ => {
+      const opened = await $.ui.open({ ...answerPane, focus: true })
+      return { text: opened.isPlaced ? t.answer.title : t.cannotOpen(String(opened.reason)) }
+    })
+  }
   on('command.run', { command: 'lot-map-log' }, async $ => {
     await openLog($, t.progress.logTitle)
     return { text: t.progress.logTitle }

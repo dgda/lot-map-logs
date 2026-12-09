@@ -11,6 +11,8 @@ import { detailOf } from './details'
 import { footLead, footSilk, progressFor, ribbonAlt, rowRibbon } from './silk'
 import type { Progress } from './silk'
 import { drawTerminalMap } from './terminal'
+import { ANSWER_PANE, ANSWER_ROWS, drawAnswerHead } from './answer-view'
+import { usdText } from './spend'
 import type { TerminalMap } from './terminal'
 
 /** A label longer than this may not fit a docked pane, so its row gets a control that opens it. */
@@ -52,13 +54,18 @@ export const LOG_PANE = 'lot-map-log'
  */
 export const DETAIL_PANE = 'lot-map-detail'
 
-/** Which pane is drawn: the map with its short list and its foot, the whole log, or a pressed row's card. */
-export type PaneMode = 'map' | 'log' | 'detail'
+/** Which pane is drawn: the map with its short list and its foot, the whole log, a pressed row's card, or the answer's progress. */
+export type PaneMode = 'map' | 'log' | 'detail' | 'answer'
 
 /** The row whose card the card's pane shows. Lost at a reload, as the details themselves are. */
 export const detailCard = { shown: undefined as string | undefined }
 
 /** Opens the log pane, or brings it forward. */
+/** Opens the answer progress pane again, or brings it forward: for one closed by mistake. */
+export async function openAnswer($: EngineInterface, setup: Setup): Promise<void> {
+  await $.ui.open({ id: ANSWER_PANE, title: setup.t.answer.title, focus: true, ...(setup.paneBackground === 'theme' ? {} : { backgroundColor: setup.paneBackground }) })
+}
+
 export async function openLog($: EngineInterface, title: string): Promise<void> {
   await $.ui.open({ id: LOG_PANE, title, focus: true })
 }
@@ -264,6 +271,26 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
     const all = foldRows(state.entries, state.entries.length, setup.subagentNames, false)
     return <Box flexDirection="column">{all.length > 0 ? all.map(drawRow) : [<Text dimColor>{t.nothingYet}</Text>]}</Box>
   }
+  // The answer progress pane: how long the answer running now will take, over the newest rows.
+  if (mode === 'answer') {
+    const head = await drawAnswerHead($, e, setup, state.entries, now, column)
+    const newest = kept.slice(0, ANSWER_ROWS).map(drawRow)
+    return (
+      <Box flexDirection="column">
+        {head}
+        <Box key="answer-rows" flexDirection="column" marginTop={1}>
+          {newest.length > 0 ? newest : [<Text dimColor>{t.nothingYet}</Text>]}
+        </Box>
+        {e.surface !== 'terminal'
+          ? [
+              <Box key="answer-controls" flexDirection="row" justifyContent="flex-end">
+                <Button key="open-log" plain dimColor label={`${t.progress.logTitle} ↗`} onPress={() => void quietly(() => openLog($, t.progress.logTitle))} />
+              </Box>,
+            ]
+          : []}
+      </Box>
+    )
+  }
   const rows = kept.map(drawRow)
   // The docked pane that fills lists every row, each on its own, under its map and over its foot, exactly as tall as
   // the pane: the pane never scrolls, and the list pages with its buttons. The log pane is the one that scrolls.
@@ -386,6 +413,8 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
   const zoom = isEditor ? state.zoom : undefined
   // The Work log's own pane, opened from every layout but the terminal's, whatever the rows under the map.
   const openLogButton = <Button key="open-log" plain dimColor label={`${t.progress.logTitle} ↗`} onPress={() => void quietly(() => openLog($, t.progress.logTitle))} />
+  // Beside it, the answer progress pane's own, to open it again once it was closed.
+  const openAnswerButtons = setup.answerPane ? [<Button key="open-answer" plain dimColor label={`${t.answer.title} ↗`} onPress={() => void quietly(() => openAnswer($, setup))} />] : []
   const map = <Svg source={drawMap(state, now, setup)} alt={`${t.title}. ${describeNow(state, t)}`} {...(zoom !== undefined ? { width: zoom, height: Math.round(zoom * MAP_ASPECT) } : {})} />
   if (!isEditor) {
     if (isFill) {
@@ -399,6 +428,7 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
         ...(offset > 0 ? [<Button key="newest" plain dimColor label={t.progress.newer(offset)} onPress={() => void quietly(() => change($, b => ({ ...b, logOffset: 0 })))} />] : []),
         ...(offset < listWindow.last ? [<Button key="page-older" plain dimColor label={`▼ ${t.progress.pageOlder}`} onPress={() => page(PAGE)} />] : []),
         openLogButton,
+        ...openAnswerButtons,
       ]
       const back =
         controls.length > 0
@@ -430,13 +460,10 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
       <Box flexDirection="column">
         {map}
         {current}
-        {e.surface !== 'terminal'
-          ? [
-              <Box key="list-controls" flexDirection="row" justifyContent="flex-end">
-                {openLogButton}
-              </Box>,
-            ]
-          : []}
+        <Box key="list-controls" flexDirection="row" gap={2} justifyContent="flex-end">
+          {openLogButton}
+          {openAnswerButtons}
+        </Box>
         {feed}
         {footer}
       </Box>
@@ -456,6 +483,7 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
         <Button key="zoom-in" plain dimColor label={t.zoomIn} onPress={() => quietly(() => setView($, { zoom: zoomStep(zoom, 1) }))} />
         <Button key="hide" plain dimColor label={t.hideMap} onPress={() => quietly(() => setView($, { minimized: true }))} />
         {openLogButton}
+        {openAnswerButtons}
       </Box>
       {feed}
       {footer}
@@ -512,6 +540,9 @@ function drawDetail($: EngineInterface, e: PaneInput, entry: Entry, setup: Setup
   const took = entry.endedAt === undefined ? '' : ` · ${formatMs(Math.max(0, entry.endedAt - entry.startedAt), t)}`
   const usual = entry.expectedMs !== undefined ? ` · ${t.progress.usual(formatMs(entry.expectedMs, t))}` : ''
   const code = entry.exitCode !== undefined ? ` · ${t.progress.exit(entry.exitCode)}` : ''
+  // What the call cost, as Claude Code estimates it: a model step, a subagent, a whole answer on its message's rows.
+  // Marked `≈` where other calls ran beside it, whose share the total cannot tell apart.
+  const cost = entry.usd !== undefined ? ` · ${t.progress.cost(`${entry.usdShared === true ? '≈' : ''}${usdText(entry.usd)}`)}` : ''
   // A message's card names its parts as a prompt and its response; a call's, as its input and output.
   const isMessage = entry.station === 'you'
   // What the model wrote (a reply, a step's words) is markdown and is drawn as a reply is; a tool's input and output
@@ -550,7 +581,7 @@ function drawDetail($: EngineInterface, e: PaneInput, entry: Entry, setup: Setup
       </Box>
       <Box flexShrink={0}>
         <Text size="caption" dimColor wrap="wrap">
-          {`${start.day} · ${start.time} – ${end} ${start.zone}${took}${usual}${code}${detail?.tool !== undefined ? ` · ${detail.tool}` : ''}`}
+          {`${start.day} · ${start.time} – ${end} ${start.zone}${took}${usual}${code}${cost}${detail?.tool !== undefined ? ` · ${detail.tool}` : ''}`}
         </Text>
       </Box>
       <Box flexDirection="column" marginTop={1}>

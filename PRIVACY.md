@@ -21,6 +21,8 @@ The mod does not look for personal data and has no use for it. It takes a name f
 - a hook's refusal: the name of the tool it stopped, and its first line only if you turn `hookReasons` on;
 - context a hook added: that it was added, and record numbers only if you turn `hookRecords` on.
 
+With `answerPane` on, the default, it also reads each message you type, once, for what kinds of work it asks for. With `answerKinds` on `haiku`, the default, it sends the message's first 4,000 characters to Haiku, through your own Claude Code session and account, with no history and no tools, and keeps only Haiku's answer, if it is a list of kinds from the fixed set; anything else is dropped. That call counts in your session's cost like any other, about 150 tokens. With `answerKinds` on `words` the message is read on your machine and sent nowhere. A message that is a slash command is read for the command's name alone. It also asks Claude Code, after each model step and while an answer runs, for the session's estimated cost and its rate-limit windows, the figures the status line shows.
+
 The mod asks for five things by itself, all environment variables, and only for the map in a terminal. `COLORFGBG`, with `terminalView` set to `picture` or `braille` and `theme` on `auto`: it holds the terminal's colour numbers, by which the map above the rows is painted light or dark. `TERM_PROGRAM` and `LC_TERMINAL`, with `terminalView` set to `picture`: they name the terminal program. In iTerm2, also one of `TERM_PROGRAM_VERSION` and `LC_TERMINAL_VERSION`: iTerm2's version, since before 3.7.8 the picture stays off. The mod keeps the two answers for the session, light or dark and whether the picture is off, and nothing else from them, and reads no other variable.
 
 With `contextWindow` set to `compaction`, it also asks Claude Code how the context divides up, at a session's first model step and again after a compaction or a change of model. The answer names the memory files, MCP tools and skills in the context; the mod takes from it only the size of the auto-compact window, a number, and holds it in its own memory for the session, not in Claude Code's state.
@@ -32,18 +34,21 @@ With `contextWindow` set to `compaction`, it also asks Claude Code how the conte
 - **Between sessions, from the VS Code pane:** how far you zoomed the map out and whether you hid it, a number and a yes or no, the same for every folder. They are in the same store and say nothing of what the map showed.
 - **Between sessions, for progress:** how long calls took, the last five times per key, for at most 400 keys, in the same store. A key is a shell command's program and the words that pick what runs (`npm run build`, `git push`), never its text; a tool's name (`tool:Read`); a subagent's type (`agent:code-reviewer`); a model step's model; `turn` for a whole answer; `compact`. No path, address or argument.
 - **With `rowDetails` on (the default since 0.14.2-logs.6), during a session:** what each call carried, so that a pressed row can show it: a tool's input and its answer, your message, a model step's words and the tools it called, the answer. This is content, unlike everything above. It is held in the mod's own memory alone, never in the session's state or the store, for the newest 400 calls, each part cut at 20,000 characters, and it is gone when the session ends or the mod reloads.
+- **Between sessions, for the answer progress pane** (with `answerPane` on, the default): one record per answer that ran to its end, the last 500, in the same store. A record holds the kinds of work the message was read as asking for, from a fixed list; the pipeline it ran, by a skill's or workflow's name or a command's key as above; the project folder as an 8-character hash of its path, never the path; when the answer ended, how long it took and how much of that it waited on you; how many model steps, todos and subagents it had; when its pipeline's stages were reached, by the same names and keys; the first estimate the pane showed; and its estimated cost in dollars. Never the message, the answer, a todo's words, a path or a command line.
+- **During a session, on the rows:** what a model step, a subagent's run and a whole answer cost in dollars, as Claude Code estimates it. Numbers, gone when the session ends.
 - **Your options** (language, colours, memory servers and the rest) are kept by Claude Code in your settings, as for any plugin.
 
 To remove what it keeps, uninstall the plugin.
 
 ## What it does not do
 
-- It makes no network requests and has no telemetry, analytics or crash reports.
+- It makes no network requests of its own and has no telemetry, analytics or crash reports.
 - It reads no files and runs no processes.
-- It calls no model and adds nothing to the conversation.
+- It calls one model and adds nothing to the conversation: Haiku, through your session, for each message you type, with `answerKinds` on `haiku`. It leaves Haiku alone while a rate-limit window is 90 % full, and for ten minutes after Haiku answers that it is rate limited or overloaded. With `answerKinds` on `words`, or `answerPane` off, it calls none.
 - With `terminalView` set to `picture`, in a terminal that shows pictures it paints the map's picture itself, from the same rows, and hands it to Claude Code to draw in the pane. The picture holds nothing the map does not show.
 - With `terminalView` set to `braille`, it draws the map as cells of text, from the same rows. The cells hold the stations' names and counts, the name in the centre, the model's name and the context percentage, and no label of any row.
 - It calls one tool of another server, and only while a command Claude typed into the Terminal panel runs: the panel's `list_terminal_tabs`, every three seconds, to see when that tab is done. It reads a tab's id and whether it is busy, never its output.
+- With `answerPane` on, it opens a fourth pane, the answer progress, at a session's start.
 - With `rowDetails` on, a row pressed opens its card in a third pane of the mod's, which Escape closes; the mod hears when that pane closes, and nothing else of it. It hears no key.
 - It changes no tool call, result, prompt or context. It sees what your settings hooks decide about a call, hands that decision on as it was, and decides nothing about permissions itself.
 

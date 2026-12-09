@@ -110,7 +110,12 @@ if (process.argv.includes('--write')) {
 // Whatever surface.txt says, these never: the calls that read files, run processes, ask a model, add to the
 // conversation or change what the model is sent.
 const OUTSIDE = /\$\.(fs|process|model|net|http|agent|tool|audio|session\.append|prompt)\b/
-for (const line of surface.split('\n')) if ((line.includes(' calls: ') || line.includes(' arguments: ')) && OUTSIDE.test(line)) fail(`a call that reaches outside the session: ${line}`)
+// One exception, and only this one: lot-map-logs asks Haiku what kinds of work a message asks for, through the
+// session's own client, from `hooks/kinds.ts` alone, with `answerKinds` on `haiku`. Any other model call, from any
+// other file or of any other model, still fails.
+const HAIKU = /^\.\/(register\.tsx calls: \$\.model\.complete|kinds\.ts arguments: \$\.model\.complete\{model='haiku', [^}]*\})$/
+for (const line of surface.split('\n')) if ((line.includes(' calls: ') || line.includes(' arguments: ')) && OUTSIDE.test(line) && !HAIKU.test(line)) fail(`a call that reaches outside the session: ${line}`)
+if (SOURCES.filter(file => /\$\.model\./.test(sourceOf(file))).join() !== 'kinds.ts') fail('a model call outside hooks/kinds.ts')
 for (const line of surface.split('\n')) if (/ hooks: (prompt\.compose|session\.append|tool\.describe|tool\.check)/.test(line)) fail(`a hook that can change what the model is sent or what is allowed: ${line}`)
 if (/\b(fetch|XMLHttpRequest|WebSocket|require)\s*\(|\bimport\s*\(/.test(SOURCES.map(sourceOf).join('\n')))
   fail('the hooks module names fetch, a socket or a dynamic import')

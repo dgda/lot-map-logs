@@ -20,7 +20,7 @@ const OWN = {
 type Ink = { gold: string; ok: string; deep: string; red: string; late: string; track: string; text: string; sub: string; faint: string; stop: string }
 
 /** The colors in the dark palette (or the light one when the theme says light), the person's own colors kept. */
-function inkOf(setup: Pick<Setup, 'theme' | 'colors'>): Ink {
+export function inkOf(setup: Pick<Setup, 'theme' | 'colors'>): Ink {
   const isLight = setup.theme === 'light'
   const c: Palette = { ...(isLight ? LIGHT : DARK), ...setup.colors }
   const own = isLight ? OWN.light : OWN.dark
@@ -28,7 +28,7 @@ function inkOf(setup: Pick<Setup, 'theme' | 'colors'>): Ink {
 }
 
 /** With the theme on `auto`, the rules that repaint the dark drawing where the surface around it is light. */
-function rulesOf(setup: Pick<Setup, 'theme' | 'colors'>): string {
+export function rulesOf(setup: Pick<Setup, 'theme' | 'colors'>): string {
   if (setup.theme !== 'auto') return ''
   const dark = inkOf({ theme: 'dark', colors: setup.colors })
   const light = inkOf({ theme: 'light', colors: setup.colors })

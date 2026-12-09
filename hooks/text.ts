@@ -71,6 +71,38 @@ export type Strings = {
     response: string
     close: string
     noDetail: string
+    /** What a call cost in US dollars, as an estimate. */
+    cost: (usd: string) => string
+  }
+  /** The answer progress pane. */
+  answer: {
+    title: string
+    command: string
+    idle: string
+    learning: string
+    usually: (lo: string, hi: string) => string
+    left: (lo: string, hi: string) => string
+    leftOne: (d: string) => string
+    atLeast: (d: string) => string
+    longer: string
+    waiting: string
+    elapsed: (d: string) => string
+    doneIn: (d: string) => string
+    estimateWas: (lo: string, hi: string) => string
+    noEstimate: string
+    todos: (done: number, total: number) => string
+    stage: (at: number, of: number) => string
+    accuracy: (percent: number, n: number) => string
+    learningFrom: (n: number) => string
+    reading: string
+    running: string
+    /** The answer's cost so far, its likely cost at the end, and the word that marks either as an estimate. */
+    soFar: (usd: string) => string
+    atEnd: (lo: string, hi: string) => string
+    est: string
+    /** A rate-limit window nearly full: its name and how much of it is used. */
+    limit: (kind: string, percent: number) => string
+    kinds: Record<'question' | 'fix' | 'build' | 'review' | 'research' | 'test' | 'pipeline' | 'other', string>
   }
 }
 
@@ -149,6 +181,34 @@ const en: Strings = {
     response: 'Response',
     close: 'Close',
     noDetail: 'Nothing was kept for this row. With rowDetails on, the newest 400 calls keep what they carried, until the session ends.',
+    cost: usd => `cost ${usd} (estimate)`,
+  },
+  answer: {
+    title: 'Answer progress',
+    command: 'Open the answer progress beside the chat',
+    idle: 'No answer running. Send a message to start one.',
+    learning: 'learning how long answers take',
+    usually: (lo, hi) => `usually ${lo}–${hi}`,
+    left: (lo, hi) => `about ${lo}–${hi} left`,
+    leftOne: d => `about ${d} left`,
+    atLeast: d => `at least ${d} more`,
+    longer: 'longer than usual',
+    waiting: 'waiting for you',
+    elapsed: d => `${d} elapsed`,
+    doneIn: d => `done in ${d}`,
+    estimateWas: (lo, hi) => `estimate was ${lo}–${hi}`,
+    noEstimate: 'no estimate yet',
+    todos: (done, total) => `${done} of ${total} todos`,
+    stage: (at, of) => `stage ${at} of ${of}`,
+    accuracy: (percent, n) => `±30% on ${percent}% of ${n} past`,
+    learningFrom: n => `learning from ${n} past answers`,
+    reading: 'reading the message…',
+    running: 'running now',
+    soFar: usd => `${usd} so far`,
+    atEnd: (lo, hi) => `${lo}–${hi} at the end`,
+    est: 'est.',
+    limit: (kind, percent) => `${kind} limit ${percent}% used`,
+    kinds: { question: 'question', fix: 'small fix', build: 'build/refactor', review: 'review', research: 'research', test: 'run/test', pipeline: 'pipeline', other: 'other' },
   },
 }
 
@@ -227,6 +287,34 @@ const ru: Strings = {
     response: 'Ответ',
     close: 'Закрыть',
     noDetail: 'Для этой строки ничего не сохранено. С rowDetails последние 400 вызовов хранят свои данные до конца сессии.',
+    cost: usd => `стоимость ${usd} (оценка)`,
+  },
+  answer: {
+    title: 'Ход ответа',
+    command: 'Открыть ход ответа рядом с чатом',
+    idle: 'Ответа сейчас нет. Отправьте сообщение.',
+    learning: 'узнаю, сколько длятся ответы',
+    usually: (lo, hi) => `обычно ${lo}–${hi}`,
+    left: (lo, hi) => `осталось около ${lo}–${hi}`,
+    leftOne: d => `осталось около ${d}`,
+    atLeast: d => `ещё не меньше ${d}`,
+    longer: 'дольше обычного',
+    waiting: 'ждёт вас',
+    elapsed: d => `прошло ${d}`,
+    doneIn: d => `готово за ${d}`,
+    estimateWas: (lo, hi) => `оценка была ${lo}–${hi}`,
+    noEstimate: 'оценки пока нет',
+    todos: (done, total) => `${done} из ${total} задач`,
+    stage: (at, of) => `этап ${at} из ${of}`,
+    accuracy: (percent, n) => `±30% у ${percent}% из ${n} прошлых`,
+    learningFrom: n => `учусь на ${n} прошлых ответах`,
+    reading: 'читаю сообщение…',
+    running: 'идёт сейчас',
+    soFar: usd => `${usd} пока`,
+    atEnd: (lo, hi) => `${lo}–${hi} к концу`,
+    est: 'оценка',
+    limit: (kind, percent) => `лимит ${kind}: ${percent}%`,
+    kinds: { question: 'вопрос', fix: 'мелкая правка', build: 'разработка', review: 'ревью', research: 'исследование', test: 'тесты', pipeline: 'конвейер', other: 'другое' },
   },
 }
 
@@ -305,6 +393,34 @@ const es: Strings = {
     response: 'Respuesta',
     close: 'Cerrar',
     noDetail: 'No se guardó nada de esta fila. Con rowDetails, las 400 llamadas más recientes guardan lo que llevaron hasta que acaba la sesión.',
+    cost: usd => `coste ${usd} (estimado)`,
+  },
+  answer: {
+    title: 'Progreso de la respuesta',
+    command: 'Abrir el progreso de la respuesta junto al chat',
+    idle: 'No hay respuesta en curso. Envía un mensaje.',
+    learning: 'aprendiendo cuánto tardan las respuestas',
+    usually: (lo, hi) => `normalmente ${lo}–${hi}`,
+    left: (lo, hi) => `quedan unos ${lo}–${hi}`,
+    leftOne: d => `quedan unos ${d}`,
+    atLeast: d => `al menos ${d} más`,
+    longer: 'más de lo habitual',
+    waiting: 'esperándote',
+    elapsed: d => `${d} transcurrido`,
+    doneIn: d => `listo en ${d}`,
+    estimateWas: (lo, hi) => `la estimación era ${lo}–${hi}`,
+    noEstimate: 'aún sin estimación',
+    todos: (done, total) => `${done} de ${total} tareas`,
+    stage: (at, of) => `etapa ${at} de ${of}`,
+    accuracy: (percent, n) => `±30% en ${percent}% de ${n} anteriores`,
+    learningFrom: n => `aprendiendo de ${n} respuestas anteriores`,
+    reading: 'leyendo el mensaje…',
+    running: 'en curso',
+    soFar: usd => `${usd} hasta ahora`,
+    atEnd: (lo, hi) => `${lo}–${hi} al final`,
+    est: 'est.',
+    limit: (kind, percent) => `límite ${kind}: ${percent}% usado`,
+    kinds: { question: 'pregunta', fix: 'arreglo', build: 'desarrollo', review: 'revisión', research: 'investigación', test: 'pruebas', pipeline: 'pipeline', other: 'otro' },
   },
 }
 
@@ -383,6 +499,34 @@ const fr: Strings = {
     response: 'Réponse',
     close: 'Fermer',
     noDetail: 'Rien n’a été gardé pour cette ligne. Avec rowDetails, les 400 derniers appels gardent ce qu’ils portaient jusqu’à la fin de la session.',
+    cost: usd => `coût ${usd} (estimation)`,
+  },
+  answer: {
+    title: 'Avancement de la réponse',
+    command: 'Ouvrir l’avancement de la réponse à côté du chat',
+    idle: 'Aucune réponse en cours. Envoyez un message.',
+    learning: 'apprend combien de temps prennent les réponses',
+    usually: (lo, hi) => `d’habitude ${lo}–${hi}`,
+    left: (lo, hi) => `encore environ ${lo}–${hi}`,
+    leftOne: d => `encore environ ${d}`,
+    atLeast: d => `au moins ${d} de plus`,
+    longer: 'plus long que d’habitude',
+    waiting: 'vous attend',
+    elapsed: d => `${d} écoulé`,
+    doneIn: d => `terminé en ${d}`,
+    estimateWas: (lo, hi) => `l’estimation était ${lo}–${hi}`,
+    noEstimate: 'pas encore d’estimation',
+    todos: (done, total) => `${done} sur ${total} tâches`,
+    stage: (at, of) => `étape ${at} sur ${of}`,
+    accuracy: (percent, n) => `±30 % pour ${percent} % des ${n} précédentes`,
+    learningFrom: n => `apprend de ${n} réponses précédentes`,
+    reading: 'lecture du message…',
+    running: 'en cours',
+    soFar: usd => `${usd} jusqu’ici`,
+    atEnd: (lo, hi) => `${lo}–${hi} à la fin`,
+    est: 'est.',
+    limit: (kind, percent) => `limite ${kind} : ${percent} % utilisés`,
+    kinds: { question: 'question', fix: 'correctif', build: 'développement', review: 'revue', research: 'recherche', test: 'tests', pipeline: 'pipeline', other: 'autre' },
   },
 }
 
@@ -461,6 +605,34 @@ const de: Strings = {
     response: 'Antwort',
     close: 'Schließen',
     noDetail: 'Für diese Zeile wurde nichts behalten. Mit rowDetails behalten die neuesten 400 Aufrufe ihre Inhalte bis zum Ende der Sitzung.',
+    cost: usd => `Kosten ${usd} (geschätzt)`,
+  },
+  answer: {
+    title: 'Antwortfortschritt',
+    command: 'Antwortfortschritt neben dem Chat öffnen',
+    idle: 'Keine Antwort läuft. Sende eine Nachricht.',
+    learning: 'lernt, wie lange Antworten dauern',
+    usually: (lo, hi) => `meist ${lo}–${hi}`,
+    left: (lo, hi) => `noch etwa ${lo}–${hi}`,
+    leftOne: d => `noch etwa ${d}`,
+    atLeast: d => `noch mindestens ${d}`,
+    longer: 'länger als üblich',
+    waiting: 'wartet auf dich',
+    elapsed: d => `${d} vergangen`,
+    doneIn: d => `fertig in ${d}`,
+    estimateWas: (lo, hi) => `Schätzung war ${lo}–${hi}`,
+    noEstimate: 'noch keine Schätzung',
+    todos: (done, total) => `${done} von ${total} Aufgaben`,
+    stage: (at, of) => `Schritt ${at} von ${of}`,
+    accuracy: (percent, n) => `±30 % bei ${percent} % von ${n} früheren`,
+    learningFrom: n => `lernt aus ${n} früheren Antworten`,
+    reading: 'liest die Nachricht…',
+    running: 'läuft gerade',
+    soFar: usd => `${usd} bisher`,
+    atEnd: (lo, hi) => `${lo}–${hi} am Ende`,
+    est: 'geschätzt',
+    limit: (kind, percent) => `Limit ${kind}: ${percent} % genutzt`,
+    kinds: { question: 'Frage', fix: 'kleine Korrektur', build: 'Entwicklung', review: 'Review', research: 'Recherche', test: 'Tests', pipeline: 'Pipeline', other: 'Sonstiges' },
   },
 }
 
@@ -539,6 +711,34 @@ const it: Strings = {
     response: 'Risposta',
     close: 'Chiudi',
     noDetail: 'Per questa riga non è stato conservato nulla. Con rowDetails le 400 chiamate più recenti conservano ciò che portavano fino alla fine della sessione.',
+    cost: usd => `costo ${usd} (stima)`,
+  },
+  answer: {
+    title: 'Avanzamento della risposta',
+    command: 'Apri l’avanzamento della risposta accanto alla chat',
+    idle: 'Nessuna risposta in corso. Invia un messaggio.',
+    learning: 'sto imparando quanto durano le risposte',
+    usually: (lo, hi) => `di solito ${lo}–${hi}`,
+    left: (lo, hi) => `mancano circa ${lo}–${hi}`,
+    leftOne: d => `mancano circa ${d}`,
+    atLeast: d => `almeno altri ${d}`,
+    longer: 'più a lungo del solito',
+    waiting: 'in attesa di te',
+    elapsed: d => `${d} trascorsi`,
+    doneIn: d => `fatto in ${d}`,
+    estimateWas: (lo, hi) => `la stima era ${lo}–${hi}`,
+    noEstimate: 'ancora nessuna stima',
+    todos: (done, total) => `${done} di ${total} attività`,
+    stage: (at, of) => `fase ${at} di ${of}`,
+    accuracy: (percent, n) => `±30% sul ${percent}% di ${n} precedenti`,
+    learningFrom: n => `imparo da ${n} risposte precedenti`,
+    reading: 'leggo il messaggio…',
+    running: 'in corso',
+    soFar: usd => `${usd} finora`,
+    atEnd: (lo, hi) => `${lo}–${hi} alla fine`,
+    est: 'stima',
+    limit: (kind, percent) => `limite ${kind}: ${percent}% usato`,
+    kinds: { question: 'domanda', fix: 'piccola correzione', build: 'sviluppo', review: 'revisione', research: 'ricerca', test: 'test', pipeline: 'pipeline', other: 'altro' },
   },
 }
 
@@ -618,6 +818,34 @@ const pt: Strings = {
     response: 'Resposta',
     close: 'Fechar',
     noDetail: 'Nada foi guardado para esta linha. Com rowDetails, as 400 chamadas mais recentes guardam o que levaram até ao fim da sessão.',
+    cost: usd => `custo ${usd} (estimativa)`,
+  },
+  answer: {
+    title: 'Progresso da resposta',
+    command: 'Abrir o progresso da resposta ao lado do chat',
+    idle: 'Nenhuma resposta em andamento. Envie uma mensagem.',
+    learning: 'aprendendo quanto as respostas demoram',
+    usually: (lo, hi) => `normalmente ${lo}–${hi}`,
+    left: (lo, hi) => `faltam cerca de ${lo}–${hi}`,
+    leftOne: d => `faltam cerca de ${d}`,
+    atLeast: d => `pelo menos mais ${d}`,
+    longer: 'mais demorado que o normal',
+    waiting: 'esperando por você',
+    elapsed: d => `${d} decorrido`,
+    doneIn: d => `pronto em ${d}`,
+    estimateWas: (lo, hi) => `a estimativa era ${lo}–${hi}`,
+    noEstimate: 'ainda sem estimativa',
+    todos: (done, total) => `${done} de ${total} tarefas`,
+    stage: (at, of) => `etapa ${at} de ${of}`,
+    accuracy: (percent, n) => `±30% em ${percent}% de ${n} anteriores`,
+    learningFrom: n => `aprendendo com ${n} respostas anteriores`,
+    reading: 'lendo a mensagem…',
+    running: 'em andamento',
+    soFar: usd => `${usd} até agora`,
+    atEnd: (lo, hi) => `${lo}–${hi} ao final`,
+    est: 'est.',
+    limit: (kind, percent) => `limite ${kind}: ${percent}% usado`,
+    kinds: { question: 'pergunta', fix: 'correção', build: 'desenvolvimento', review: 'revisão', research: 'pesquisa', test: 'testes', pipeline: 'pipeline', other: 'outro' },
   },
 }
 
@@ -700,6 +928,34 @@ const vi: Strings = {
     response: 'Phản hồi',
     close: 'Đóng',
     noDetail: 'Không lưu gì cho dòng này. Khi bật rowDetails, 400 lệnh gọi mới nhất giữ nội dung đến hết phiên.',
+    cost: usd => `chi phí ${usd} (ước tính)`,
+  },
+  answer: {
+    title: 'Tiến độ trả lời',
+    command: 'Mở tiến độ trả lời bên cạnh cuộc trò chuyện',
+    idle: 'Không có câu trả lời nào đang chạy. Hãy gửi một tin nhắn.',
+    learning: 'đang học xem trả lời mất bao lâu',
+    usually: (lo, hi) => `thường ${lo}–${hi}`,
+    left: (lo, hi) => `còn khoảng ${lo}–${hi}`,
+    leftOne: d => `còn khoảng ${d}`,
+    atLeast: d => `ít nhất ${d} nữa`,
+    longer: 'lâu hơn thường lệ',
+    waiting: 'đang chờ bạn',
+    elapsed: d => `đã qua ${d}`,
+    doneIn: d => `xong sau ${d}`,
+    estimateWas: (lo, hi) => `ước tính là ${lo}–${hi}`,
+    noEstimate: 'chưa có ước tính',
+    todos: (done, total) => `${done}/${total} việc`,
+    stage: (at, of) => `bước ${at}/${of}`,
+    accuracy: (percent, n) => `±30% ở ${percent}% của ${n} lần trước`,
+    learningFrom: n => `đang học từ ${n} câu trả lời trước`,
+    reading: 'đang đọc tin nhắn…',
+    running: 'đang chạy',
+    soFar: usd => `${usd} đến giờ`,
+    atEnd: (lo, hi) => `${lo}–${hi} khi xong`,
+    est: 'ước tính',
+    limit: (kind, percent) => `giới hạn ${kind}: đã dùng ${percent}%`,
+    kinds: { question: 'câu hỏi', fix: 'sửa nhỏ', build: 'xây dựng', review: 'review', research: 'tìm hiểu', test: 'kiểm thử', pipeline: 'pipeline', other: 'khác' },
   },
 }
 

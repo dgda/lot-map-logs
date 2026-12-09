@@ -3,6 +3,7 @@
 ./register.tsx hooks: classic.SessionStart
 ./register.tsx hooks: classic.UserPromptSubmit
 ./register.tsx hooks: command.run{command=lot-map-log}
+./register.tsx hooks: command.run{command=lot-map-progress}
 ./register.tsx hooks: command.run{command=lot-map}
 ./register.tsx hooks: prompt.submit
 ./register.tsx hooks: session.attach
@@ -16,6 +17,7 @@
 ./register.tsx hooks: ui.close{id=?}
 ./register.tsx hooks: ui.render{component=Pane, requestId=?}
 ./register.tsx hooks: ui.render{component=Pane, requestId=?}
+./register.tsx hooks: ui.render{component=Pane, requestId=?}
 ./register.tsx hooks: ui.render{component=Pane, requestId=lot-map}
 ./register.tsx calls: $.clock.after
 ./register.tsx calls: $.clock.every
@@ -23,6 +25,8 @@
 ./register.tsx calls: $.command.register
 ./register.tsx calls: $.env.get
 ./register.tsx calls: $.mcp.call
+./register.tsx calls: $.model.complete
+./register.tsx calls: $.session.info
 ./register.tsx calls: $.session.surfaces
 ./register.tsx calls: $.session.usage
 ./register.tsx calls: $.state.get
@@ -42,11 +46,16 @@
 ./register.tsx env reads: TERM_PROGRAM_VERSION
 ./register.tsx state writes: lot-map-logs.board
 ./register.tsx state reads: lot-map-logs.board
+./answer-view.tsx arguments: $.ui.resolve(not written out)
+./answer.ts arguments: $.store.get(not written out)
+./answer.ts arguments: $.store.set(not written out)
 ./board.ts arguments: $.session.usage{breakdown='summary'}
+./kinds.ts arguments: $.model.complete{model='haiku', system, prompt, schema, maxTokens, effort='low', timeoutMs}
 ./pane.tsx arguments: $.store.set('mapZoom')
 ./pane.tsx arguments: $.store.set('paneMin')
 ./pane.tsx arguments: $.ui.close{id}
 ./pane.tsx arguments: $.ui.invalidate('ui.render')
+./pane.tsx arguments: $.ui.open{id, title, focus, ...}
 ./pane.tsx arguments: $.ui.open{id, title, focus, closeOnEscape}
 ./pane.tsx arguments: $.ui.open{id, title, focus}
 ./pane.tsx arguments: $.ui.resolve(not written out)
@@ -55,6 +64,7 @@
 ./register.tsx arguments: $.clock.every(not written out)
 ./register.tsx arguments: $.command.register{name='lot-map', description}
 ./register.tsx arguments: $.command.register{name='lot-map-log', description}
+./register.tsx arguments: $.command.register{name='lot-map-progress', description}
 ./register.tsx arguments: $.mcp.call('terminal')
 ./register.tsx arguments: $.store.get('mapZoom')
 ./register.tsx arguments: $.store.get('paneMin')
@@ -62,6 +72,7 @@
 ./register.tsx arguments: $.store.set(not written out)
 ./register.tsx arguments: $.ui.invalidate('ui.render')
 ./register.tsx arguments: $.ui.open(not written out)
+./register.tsx arguments: $.ui.open{..., focus}
 ./terminal.tsx arguments: $.clock.after(not written out)
 ./terminal.tsx arguments: $.env.get('COLORFGBG')
 ./terminal.tsx arguments: $.env.get('LC_TERMINAL')
