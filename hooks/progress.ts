@@ -112,6 +112,19 @@ export async function usualOf($: EngineInterface, key: string): Promise<Usual | 
   return { mid: sorted[Math.floor(sorted.length / 2)] as number, lo: sorted[0] as number, hi: sorted[sorted.length - 1] as number, n: sorted.length, isHere: mine.length > 0 }
 }
 
+/** The commands, tools and subagents run in this project, by key, and their usual time: the longest first. For Haiku's scale. */
+export async function usualHere($: EngineInterface, most = 8): Promise<{ key: string; mid: number }[]> {
+  if (project === undefined) return []
+  const tail = `@${project}`
+  const all = await durations($)
+  return Object.entries(all)
+    .filter(([k, xs]) => k.endsWith(tail) && xs.length > 0 && !k.startsWith('step:') && !k.startsWith('turn') && !k.startsWith('tool:'))
+    .map(([k, xs]) => ({ key: k.slice(0, -tail.length), mid: [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] as number }))
+    .filter(x => x.mid >= 5_000)
+    .sort((a, b) => b.mid - a.mid)
+    .slice(0, most)
+}
+
 /** How long the command under `key` usually takes, in ms: the median of its last runs; undefined before its first. */
 export async function expectedMs($: EngineInterface, key: string): Promise<number | undefined> {
   return (await usualOf($, key))?.mid
@@ -142,6 +155,35 @@ async function endsOf($: EngineInterface): Promise<Ends> {
     if (Array.isArray(v)) out[k] = v.filter((x): x is 'done' | 'stop' => x === 'done' || x === 'stop').slice(-ENDS)
   }
   return out
+}
+
+/** The command times and the tasks' endings as the store holds them, for `/lot-map-export`. */
+export async function keptTimes($: EngineInterface): Promise<{ durations: Durations; ends: Ends }> {
+  return { durations: await durations($), ends: await endsOf($) }
+}
+
+/** Another machine's command times and endings merged into this one's: each key's runs, theirs before ours, the last few. */
+export async function mergeTimes($: EngineInterface, durationsIn: unknown, endsIn: unknown): Promise<void> {
+  const key = /^[\w:.@ +-]{1,160}$/
+  const all = await durations($)
+  if (durationsIn !== null && typeof durationsIn === 'object' && !Array.isArray(durationsIn)) {
+    for (const [k, v] of Object.entries(durationsIn as Record<string, unknown>)) {
+      if (!key.test(k) || !Array.isArray(v)) continue
+      const xs = v.filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0)
+      all[k] = [...xs, ...(all[k] ?? [])].slice(-SAMPLES)
+    }
+    const keys = Object.keys(all)
+    for (const old of keys.slice(0, Math.max(0, keys.length - KEYS))) delete all[old]
+    await $.store.set(STORE_KEY, all)
+  }
+  const ends = await endsOf($)
+  if (endsIn !== null && typeof endsIn === 'object' && !Array.isArray(endsIn)) {
+    for (const [k, v] of Object.entries(endsIn as Record<string, unknown>)) {
+      if (!key.test(k) || !Array.isArray(v)) continue
+      ends[k] = [...v.filter((x): x is 'done' | 'stop' => x === 'done' || x === 'stop'), ...(ends[k] ?? [])].slice(-ENDS)
+    }
+    await $.store.set(ENDS_KEY, ends)
+  }
 }
 
 /** Keeps how a background task under `key` ended: it ran to its end (done or failed), or it was stopped. */

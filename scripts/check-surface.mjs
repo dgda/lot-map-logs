@@ -114,9 +114,18 @@ const OUTSIDE = /\$\.(fs|process|model|net|http|agent|tool|audio|session\.append
 // session's own client, from `hooks/kinds.ts` alone, with `answerKinds` on `haiku`. Any other model call, from any
 // other file or of any other model, still fails.
 const HAIKU = /^\.\/(register\.tsx calls: \$\.model\.complete|kinds\.ts arguments: \$\.model\.complete\{model='haiku', [^}]*\})$/
-for (const line of surface.split('\n')) if ((line.includes(' calls: ') || line.includes(' arguments: ')) && OUTSIDE.test(line) && !HAIKU.test(line)) fail(`a call that reaches outside the session: ${line}`)
+// A second, and only this one: `/lot-map-export` and `/lot-map-import` write and read one file, lot-map-history.json in
+// the session's folder, from `hooks/sync.ts` alone, when the person runs them. No other path, file or caller.
+const SYNC = /^\.\/(register\.tsx calls: \$\.fs\.(read|write)|sync\.ts arguments: \$\.fs\.(read|write)\('lot-map-history\.json'\))$/
+for (const line of surface.split('\n')) if ((line.includes(' calls: ') || line.includes(' arguments: ')) && OUTSIDE.test(line) && !HAIKU.test(line) && !SYNC.test(line)) fail(`a call that reaches outside the session: ${line}`)
 if (SOURCES.filter(file => /\$\.model\./.test(sourceOf(file))).join() !== 'kinds.ts') fail('a model call outside hooks/kinds.ts')
-for (const line of surface.split('\n')) if (/ hooks: (prompt\.compose|session\.append|tool\.describe|tool\.check)/.test(line)) fail(`a hook that can change what the model is sent or what is allowed: ${line}`)
+if (SOURCES.filter(file => /\$\.fs\./.test(sourceOf(file))).join() !== 'sync.ts') fail('a file system call outside hooks/sync.ts')
+// A third: with `todoFirst` on, off by default, one line added at the end of the system prompt. The hook is added only
+// under that option, in register.tsx, once; with it off there is no hook, so principle 1 holds as before.
+for (const line of surface.split('\n')) if (/ hooks: (prompt\.compose|session\.append|tool\.describe|tool\.check)/.test(line) && line !== './register.tsx hooks: prompt.compose') fail(`a hook that can change what the model is sent or what is allowed: ${line}`)
+const register = sourceOf('register.tsx')
+if ((register.match(/on\('prompt\.compose'/g) ?? []).length > 1 || (/on\('prompt\.compose'/.test(register) && !/if \(setup\.todoFirst\) \{\s*\n\s*on\('prompt\.compose'/.test(register)))
+  fail('the prompt.compose hook is added other than once, under `if (setup.todoFirst)`')
 if (/\b(fetch|XMLHttpRequest|WebSocket|require)\s*\(|\bimport\s*\(/.test(SOURCES.map(sourceOf).join('\n')))
   fail('the hooks module names fetch, a socket or a dynamic import')
 

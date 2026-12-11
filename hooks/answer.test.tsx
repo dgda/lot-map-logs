@@ -238,7 +238,8 @@ test('an answer leaves a record of its kinds and times, and never the message or
   await $.turn.complete({ answer: 'done hunter2-secret', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
   const history = e.kept.get('answerHistory') as AnswerRecord[]
   expect(history.length).toBe(1)
-  expect(history[0]).toEqual({ at: 1_090_000, kinds: ['fix', 'test'], project: SOLO, ms: 90_000, waitedMs: 0, steps: 0, todos: 2, subagents: 1 })
+  // Labels and numbers: the message's length as log2 of its characters, and the todos' timeline as counts.
+  expect(history[0]).toEqual({ at: 1_090_000, kinds: ['fix', 'test'], project: SOLO, ms: 90_000, waitedMs: 0, steps: 0, todos: 2, subagents: 1, len: 6, tl: { s: [], t: [[0, 1, 2]] } })
   const stored = JSON.stringify([...e.kept])
   expect(stored).not.toContain('hunter2')
   expect(stored).not.toContain('/work/solo')
@@ -552,7 +553,7 @@ test('a new user\'s first session, with no options set and an empty store, has e
   // The desktop app starts the session before its window joins: nothing opens yet, and both panes open when it does.
   await $.session.start({ cwd: '/work/solo', surface: 'desktop', isInteractive: true })
   expect(e.opened).toEqual([])
-  expect(e.commands).toEqual(['lot-map', 'lot-map-log', 'lot-map-progress'])
+  expect(e.commands).toEqual(['lot-map', 'lot-map-log', 'lot-map-progress', 'lot-map-stats', 'lot-map-export', 'lot-map-import'])
   roster = ['desktop']
   await $.session.attach({ clientId: 'c1', surface: 'desktop' } as never)
   expect(e.opened).toEqual(['lot-map', 'lot-map-progress'])

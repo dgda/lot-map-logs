@@ -61,6 +61,10 @@ export type Setup = {
   answerKinds: 'haiku' | 'words'
   /** Commands and skills the person runs as pipelines, by their key (`make release`, `npm run deploy`) or a skill's name. */
   pipelines: readonly string[]
+  /** Adds one line to Claude's system prompt asking it to write its todo list before multi-step work: the estimate's best signal. Off unless set. */
+  todoFirst: boolean
+  /** Sends a todo list's titles to Haiku once, when it first appears, for the minutes it says are left. Off unless set. */
+  todoEstimate: boolean
   /** What the ring and its percentage measure the context against: the model's whole window, or the auto-compact window where it is smaller. */
   contextWindow: 'model' | 'compaction'
   theme: 'auto' | 'dark' | 'light'
@@ -141,6 +145,8 @@ export function setupFrom(options: Readonly<Record<string, unknown>> = {}): Setu
     answerPane: flag(options.answerPane, true),
     answerKinds: options.answerKinds === 'words' ? 'words' : 'haiku',
     pipelines: list(options.pipelines).map(x => clean(x, 64)).filter(x => x !== '').slice(0, 64),
+    todoFirst: flag(options.todoFirst, false),
+    todoEstimate: flag(options.todoEstimate, false),
     contextWindow: options.contextWindow === 'compaction' ? 'compaction' : 'model',
     theme: options.theme === 'dark' || options.theme === 'light' ? options.theme : 'auto',
     background: options.background === 'transparent' ? 'transparent' : 'solid',

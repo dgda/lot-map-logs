@@ -4,7 +4,8 @@
 import type { EngineInterface, RenderElement, RenderInputOf, RenderSurface } from 'claude-code'
 
 import type { Entry } from '../types'
-import { estimateOf, live, noteFirstEstimate } from './answer'
+import { estimateOf, live, noteFirstEstimate, smoothed } from './answer'
+import { COVERAGE } from './forecast'
 import type { AnswerRecord, Ended, Estimate, Kind, Learned, Run, Running } from './answer'
 import type { Setup } from './map'
 import { MOST, barOf, clockOf, progressText } from './progress'
@@ -192,7 +193,16 @@ export type AnswerLines = {
   bar: { done: number; from: number; to: number; tone: 'run' | 'long' | 'wait' | 'done' | 'err' | 'none' | 'idle'; estimatedAt?: number }
 }
 
+/**
+ * How right the estimates have been: once the forecast speaks, how often its ranges held, of the answers shown one
+ * or, before ten of those, of the answers it was replayed on unseen; before it, the records' old measure.
+ */
 function accuracyOf(learned: Learned, t: Strings): string {
+  const aim = Math.round(COVERAGE * 100)
+  const cal = learned.calibration
+  if (cal !== undefined && cal.n >= 10) return t.answer.held(Math.round((cal.held / cal.n) * 100), cal.n, aim)
+  const check = learned.forecast?.check
+  if (check !== undefined && check.n >= 10) return t.answer.held(Math.round((check.held / check.n) * 100), check.n, aim)
   return learned.accuracy.n > 0 ? t.answer.accuracy(Math.round((learned.accuracy.hits / learned.accuracy.n) * 100), learned.accuracy.n) : t.answer.learningFrom(learned.total)
 }
 
@@ -281,12 +291,15 @@ export function answerLines(run: Run | undefined, ended: Ended | undefined, est:
   const isOver = estimateEnd !== undefined && est.activeMs > estimateEnd
   const whole = est.state === 'long' ? est.activeMs : est.activeMs + hi
   const estimatedAt = isOver && whole > 0 ? { estimatedAt: estimateEnd / whole } : {}
+  // The fill never goes back: an estimate that grows narrows the band ahead of it instead.
+  const filled = whole > 0 ? Math.max(run.barDone ?? 0, Math.min(0.97, est.activeMs / whole)) : 0
   const bar =
     est.state === 'long'
       ? { done: 1, from: 1, to: 1, tone: 'long' as const, ...estimatedAt }
       : whole > 0 && (est.state === 'estimate' || est.state === 'atLeast' || est.state === 'waiting') && hi > 0
-        ? { done: est.activeMs / whole, from: (est.activeMs + lo) / whole, to: 1, tone: est.state === 'waiting' ? ('wait' as const) : ('run' as const), ...estimatedAt }
+        ? { done: filled, from: Math.max(filled, (est.activeMs + lo) / whole), to: 1, tone: est.state === 'waiting' ? ('wait' as const) : ('run' as const), ...estimatedAt }
         : { done: 0, from: 0, to: 0, tone: est.state === 'waiting' ? ('wait' as const) : ('none' as const) }
+  if (bar.tone === 'run' || bar.tone === 'wait') run.barDone = bar.done
   const elapsed = t.answer.elapsed(clockOf(est.elapsedMs))
   return { status, elapsed: isOver ? `${elapsed} · ${t.answer.over(spanOf(est.activeMs - estimateEnd))}` : elapsed, basis, accuracy, cost, limit, isLimitHigh, bar }
 }
@@ -337,8 +350,10 @@ export async function drawAnswerHead($: EngineInterface, e: PaneInput, setup: Se
   const { t } = setup
   const { Box, Text } = $.ui.resolve(e)
   const run = live.run
-  const est = run === undefined ? undefined : estimateOf(run, now, live.learned, runningOf(entries, now, run.tasks))
-  if (run !== undefined && est !== undefined) noteFirstEstimate(run, est)
+  const raw = run === undefined ? undefined : estimateOf(run, now, live.learned, runningOf(entries, now, run.tasks))
+  if (run !== undefined && raw !== undefined) noteFirstEstimate(run, raw)
+  // Drawn eased, so the range does not jump with each step; the first estimate is fixed from the unsmoothed one.
+  const est = run === undefined || raw === undefined ? undefined : smoothed(run, raw, now)
   const usd = await usdNow($)
   const pending = run === undefined ? pendingOf(entries, live.last?.tasks ?? []) : 0
   const lines = answerLines(run, live.ended, est, live.learned, t, { ...(usd !== undefined ? { usd: usd.usd, isUnknownPrice: usd.isUnknownPrice } : {}), limits: await limitsNow($), recent: recentOf(live.history, now), pending })

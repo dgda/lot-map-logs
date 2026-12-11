@@ -9,14 +9,16 @@ import { TASK_TOOLS, classify, clean, firstLine, keepNewest, memoryIds, setupFro
 import type { Setup } from './map'
 import { inputOf, keepDetail, textOf } from './details'
 import { DETAIL_PANE, LOG_PANE, ZOOMS, drawPane, forgetDetailPane, openLog } from './pane'
-import { SHELL_TOOLS, exitCodeOf, expectedMs, isOpenEnded, remember, setProject, toolKey, usualOf } from './progress'
+import { SHELL_TOOLS, exitCodeOf, expectedMs, isOpenEnded, keptTimes, mergeTimes, remember, setProject, toolKey, usualHere, usualOf } from './progress'
 import { AFTER_MS } from './silk'
 import { readBoard } from './board'
 import { terminalMap } from './terminal'
-import { HISTORY, endedOf, estimateOf, learn, live, milestoneOf, newRun, noteFirstEstimate, pipelineOf, projectOf, reach, readHistory, rebase, recordOf, reopen, setTodos, writeHistory } from './answer'
+import { activeNow, endedOf, estimateOf, historyFor, isBehind, learnAll, live, mergeRecords, milestoneOf, newRun, noteFirstEstimate, noteStep, pipelineOf, projectOf, reach, readHistory, rebase, recordOf, reopen, saveHistory, setTodos } from './answer'
+import { statsOf } from './backtest'
+import { SYNC_FILE, exportOf, importOf, mergeHistory, readSync, writeSync } from './sync'
 import type { Run, TodoStatus } from './answer'
 import { ANSWER_PANE, ENDED_SHOWN_MS, runningOf } from './answer-view'
-import { LIMIT_SPARED, commandOf, kindsByHaiku, kindsByWords } from './kinds'
+import { LIMIT_SPARED, commandOf, kindsByWords, readByHaiku, todoMinutesByHaiku } from './kinds'
 import { limitsNow, spendMeter, usdNow } from './spend'
 
 const PANE = 'lot-map'
@@ -147,10 +149,12 @@ async function readKinds($: EngineInterface, run: Run, text: string, setup: Setu
   } else {
     // Haiku reads it unless a rate-limit window is nearly full, or Haiku said a while ago that it was limited.
     const isSpared = setup.answerKinds === 'haiku' && (await limitsNow($)).some(l => l.percentUsed >= LIMIT_SPARED)
-    const byHaiku = setup.answerKinds === 'haiku' && !isSpared ? await quietly(async () => kindsByHaiku($, text, await $.clock.now())) : undefined
+    // Beside the message, what answers here took before, so Haiku's guess of the size has this machine's scale.
+    const byHaiku = setup.answerKinds === 'haiku' && !isSpared ? await quietly(async () => readByHaiku($, text, await $.clock.now(), historyFor(live.learned, live.history, run.project, await usualHere($)))) : undefined
     if (live.run !== run) return
-    run.kinds = byHaiku ?? kindsByWords(text)
+    run.kinds = byHaiku?.kinds ?? kindsByWords(text)
     run.kindsFrom = byHaiku !== undefined ? 'haiku' : 'words'
+    if (byHaiku?.f !== undefined) run.f = byHaiku.f
   }
   $.ui.invalidate('ui.render')
 }
@@ -174,6 +178,31 @@ function todosAfter(run: Run, tool: string, input: Record<string, unknown>, resu
     return next
   }
   return undefined
+}
+
+/** The todos' titles, by id, for `todoEstimate`'s one call: in memory alone, the newest few dozen. */
+const titles = new Map<string, string>()
+const askedTodos = new WeakSet<Run>()
+
+function noteTitles(tool: string, input: Record<string, unknown>, result: unknown): void {
+  if (tool === 'TodoWrite' && Array.isArray(input.todos)) {
+    input.todos.forEach((x, i) => {
+      const content = (x as { content?: unknown } | null)?.content
+      if (typeof content === 'string') titles.set(`w${i}`, content.slice(0, 160))
+    })
+  }
+  if (tool === 'TaskCreate' && typeof input.subject === 'string') {
+    const id = (result as { task?: { id?: unknown } } | null)?.task?.id
+    if (typeof id === 'string' || typeof id === 'number') titles.set(`t${String(id)}`, input.subject.slice(0, 160))
+  }
+  keepNewest(titles, 64)
+}
+
+/** With `todoFirst`: the one line the mod adds to Claude's system prompt, after everything else, in the session's part. */
+const TODO_FIRST = {
+  id: 'lot-map-logs:todo-first',
+  text: 'For work of several steps, write the todo list (TodoWrite, or TaskCreate) before starting it, and keep it up to date as each item is done: the person watches how far along the answer is by it.',
+  scope: 'session' as const,
 }
 
 export const register: Register = (on, options) => {
@@ -213,6 +242,9 @@ export const register: Register = (on, options) => {
     await quietly(() => $.command.register({ name: 'lot-map', description: t.command }))
     await quietly(() => $.command.register({ name: 'lot-map-log', description: t.progress.logCommand }))
     if (setup.answerPane) await quietly(() => $.command.register({ name: 'lot-map-progress', description: t.answer.command }))
+    if (setup.answerPane) await quietly(() => $.command.register({ name: 'lot-map-stats', description: t.answer.statsCommand }))
+    if (setup.answerPane) await quietly(() => $.command.register({ name: 'lot-map-export', description: t.answer.exportCommand }))
+    if (setup.answerPane) await quietly(() => $.command.register({ name: 'lot-map-import', description: t.answer.importCommand }))
     // The answers before, from the store: what the estimates learn from, a restart included.
     live.cwd = e.cwd
     // Command times are kept per project as well: one project's test suite is not another's.
@@ -220,7 +252,7 @@ export const register: Register = (on, options) => {
     if (setup.answerPane) {
       await quietly(async () => {
         live.history = await readHistory($)
-        live.learned = learn(live.history)
+        live.learned = learnAll(live.history)
       })
     }
     // Where no surface is attached yet, as in the desktop app at its start, an open has nowhere to go and the
@@ -292,11 +324,20 @@ export const register: Register = (on, options) => {
       // A new answer to estimate: its kinds are read from the message, which is not kept.
       if (setup.answerPane && askedAt !== undefined) {
         const run = newRun(askedAt, live.cwd)
+        // How long the message is, as a number: log2 of its characters. The message itself is not kept.
+        run.len = Math.round(Math.log2(1 + e.text.length))
         const usd = await usdNow($)
         if (usd !== undefined) run.usdAtStart = usd.usd
         live.run = run
         live.ended = undefined
         void quietly(() => readKinds($, run, e.text, setup))
+        // What other sessions on this machine learned since this one last read: their answers, merged in.
+        void quietly(async () => {
+          const stored = await readHistory($)
+          if (!isBehind(live.history, stored)) return
+          live.history = mergeRecords(stored, live.history)
+          live.learned = learnAll(live.history)
+        })
         watchProgress($)
       }
     }
@@ -342,7 +383,12 @@ export const register: Register = (on, options) => {
     }
     // The calls whose answers this step is sent with: those made since the last step. A call this step starts is the next one's.
     const answered = isMain ? costs.stepStarted() : []
-    if (isMain && live.run !== undefined) live.run.steps += 1
+    if (isMain && live.run !== undefined) {
+      const run = live.run
+      await quietly(async () => noteStep(run, await $.clock.now()))
+      if (run.model === undefined) run.model = clean(shortModel(e.model), 40)
+      if (run.effort === undefined && typeof e.effort === 'string') run.effort = e.effort
+    }
     const stepKey = `step:${shortModel(e.model)}`
     const stepExpected = await quietly(() => expectedMs($, stepKey))
     const id = await begin($, {
@@ -416,11 +462,20 @@ export const register: Register = (on, options) => {
       const answerUsd = run?.usdAtStart !== undefined && usdEnd !== undefined ? Math.max(0, usdEnd - run.usdAtStart) : undefined
       if (run !== undefined && !e.isAborted && e.reason !== 'error' && now !== undefined && setup.answerPane) {
         const record = recordOf(run, now, usdEnd)
-        live.history = [...live.history, record].slice(-HISTORY)
-        live.learned = learn(live.history)
+        const drop = live.reopened !== undefined ? [live.reopened] : []
+        live.reopened = undefined
+        // Saved into the history every session shares, merged with what the others saved meanwhile.
+        live.history = (await quietly(() => saveHistory($, [record], drop))) ?? mergeRecords(live.history, [record], drop)
+        live.learned = learnAll(live.history)
         live.ended = endedOf(record)
         live.last = run
-        await quietly(() => writeHistory($, live.history))
+      } else if (run !== undefined && e.isAborted && now !== undefined && setup.answerPane && run.kindsFrom !== 'pending' && activeNow(run, now) >= 5_000) {
+        // Interrupted: it took at least as long as it ran. Kept as such, so the forecast is not taught that such
+        // answers end sooner than they do; never judged, and never shown as done.
+        const record = recordOf(run, now, usdEnd, true)
+        live.history = (await quietly(() => saveHistory($, [record]))) ?? mergeRecords(live.history, [record])
+        live.learned = learnAll(live.history)
+        live.ended = undefined
       } else {
         live.ended = undefined
       }
@@ -494,6 +549,20 @@ export const register: Register = (on, options) => {
           if (todos !== undefined) {
             setTodos(run2, todos, await $.clock.now())
             $.ui.invalidate('ui.render')
+          }
+          noteTitles(e.tool, input, ran.result)
+          // With `todoEstimate`: once, when the list first has two items or more, Haiku reads its titles for the
+          // minutes left. The titles are held in memory for that one call and never kept.
+          if (setup.todoEstimate && !askedTodos.has(run2) && run2.todos.size >= 2) {
+            askedTodos.add(run2)
+            const now = await $.clock.now()
+            const at = activeNow(run2, now)
+            const list = [...run2.todos].map(([id, status]) => ({ title: titles.get(id) ?? '', done: status === 'completed' })).filter(x => x.title !== '')
+            const history = `${historyFor(live.learned, live.history, run2.project)}\nThis answer has worked ${(at / 60_000).toFixed(1)} min so far.`
+            void quietly(async () => {
+              const minutes = await todoMinutesByHaiku($, list, now, history)
+              if (minutes !== undefined && live.run === run2) run2.te = [at, minutes]
+            })
           }
         })
       }
@@ -621,6 +690,30 @@ export const register: Register = (on, options) => {
     on('command.run', { command: 'lot-map-progress' }, async $ => {
       const opened = await $.ui.open({ ...answerPane, focus: true })
       return { text: opened.isPlaced ? t.answer.title : t.cannotOpen(String(opened.reason)) }
+    })
+    // How accurate the estimates are: the ranges' share held, the opinions' weights, and a replay on this machine's answers.
+    on('command.run', { command: 'lot-map-stats' }, () => ({ text: statsOf(live.history, live.learned, t) }))
+    // The history to another machine, by a file in this folder, only when asked.
+    on('command.run', { command: 'lot-map-export' }, async $ => {
+      await writeSync($, exportOf(live.history, await keptTimes($)))
+      return { text: t.answer.exported(live.history.length, SYNC_FILE) }
+    })
+    on('command.run', { command: 'lot-map-import' }, async $ => {
+      const read = importOf((await readSync($)) ?? '')
+      if (read === undefined) return { text: t.answer.importNone(SYNC_FILE) }
+      const before = live.history.length
+      live.history = await saveHistory($, mergeHistory(live.history, read.answers), [], true)
+      live.learned = learnAll(live.history)
+      await quietly(() => mergeTimes($, read.durations, read.ends))
+      $.ui.invalidate('ui.render')
+      return { text: t.answer.imported(Math.max(0, live.history.length - before), live.history.length) }
+    })
+  }
+  // With `todoFirst`, one line at the end of Claude's system prompt; off, no hook at all.
+  if (setup.todoFirst) {
+    on('prompt.compose', async ($, e, next) => {
+      const composed = await next(e)
+      return { ...composed, sections: [...composed.sections, TODO_FIRST] }
     })
   }
   on('command.run', { command: 'lot-map-log' }, async $ => {

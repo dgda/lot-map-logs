@@ -4,6 +4,9 @@
 // from those and firms up as its todos are done, its pipeline's stages are reached and its calls run.
 import type { EngineInterface } from 'claude-code'
 
+import { HAIKU_GUESS, MIN_FIT, NEIGHBOURS, REGRESSION, blendLeft, leftOf, learnForecast, opinionOf, snapshotLeft, snapshotWeight } from './forecast'
+import type { Case, Expert, Forecast, Moment, Sample, Scope, Timeline } from './forecast'
+
 /** The kinds of work a message may ask for, in the order a person would name them. */
 export const KINDS = ['question', 'fix', 'build', 'review', 'research', 'test', 'pipeline', 'other'] as const
 export type Kind = (typeof KINDS)[number]
@@ -34,11 +37,29 @@ export type AnswerRecord = {
   est?: [number, number]
   /** About what the answer cost in US dollars, as Claude Code estimates it, Haiku's reading of the message included. */
   usd?: number
+  /** The main loop's model, short (`opus 5.5`), and the effort its first step carried. */
+  model?: string
+  effort?: string
+  /** The message's length, as log2 of its characters, rounded: a number, never the message. */
+  len?: number
+  /** What Haiku read of the message's size beside its kinds, and its guess of minutes. */
+  f?: Scope
+  /** Its timeline: working time at each step of the main loop and at each change of its todos. */
+  tl?: Timeline
+  /** Interrupted before it ended: it took at least `ms`. Learned from as such, never judged. */
+  cens?: true
+  /** The first estimate came from the forecast, a range meant to hold COVERAGE of answers: judged by whether it held. */
+  v?: 2
+  /** Haiku's reading of the todo list, with `todoEstimate`: at what working time, and the minutes it said were left. */
+  te?: [number, number]
 }
 
 export const HISTORY_KEY = 'answerHistory'
-/** Records kept, newest last: some 75 KB of the store's 4 MiB. */
-export const HISTORY = 500
+/** Records kept, newest last: some 1 MB of the store's 4 MiB at most, timelines included. */
+export const HISTORY = 2000
+/** Steps and todo changes kept per answer's timeline: evenly picked past these. */
+const TIMELINE_STEPS = 40
+const TIMELINE_TODOS = 20
 /** Stages kept per answer. */
 const STAGES = 24
 /** How many past answers a group needs before it is trusted; a pipeline repeats closely, so fewer. */
@@ -51,6 +72,7 @@ const HALF_LIFE = 120
 export const HIT_WITHIN = 0.3
 
 const KEY_PATTERN = /^[\w:.@ +-]{1,96}$/
+const LABEL = /^[\w. -]{1,40}$/
 
 /** A short, stable hash of a project's path: FNV-1a, 32 bits, as hex. It names the folder for grouping and nothing else. */
 export function projectOf(cwd: string): string {
@@ -80,6 +102,9 @@ export function recordFrom(v: unknown): AnswerRecord | undefined {
         .map(s => ({ key: s.key, atMs: s.atMs }))
     : undefined
   const est = Array.isArray(r.est) && r.est.length === 2 && count(r.est[0]) !== undefined && count(r.est[1]) !== undefined ? ([r.est[0], r.est[1]] as [number, number]) : undefined
+  const scope = scopeFrom(r.f)
+  const tl = timelineFrom(r.tl)
+  const te = Array.isArray(r.te) && r.te.length === 2 && count(r.te[0]) !== undefined && count(r.te[1]) !== undefined ? ([r.te[0], r.te[1]] as [number, number]) : undefined
   return {
     at,
     kinds,
@@ -93,7 +118,54 @@ export function recordFrom(v: unknown): AnswerRecord | undefined {
     ...(stages !== undefined && stages.length > 0 ? { stages } : {}),
     ...(est !== undefined ? { est } : {}),
     ...(count(r.usd) !== undefined ? { usd: r.usd as number } : {}),
+    ...(typeof r.model === 'string' && LABEL.test(r.model) ? { model: r.model } : {}),
+    ...(typeof r.effort === 'string' && LABEL.test(r.effort) ? { effort: r.effort } : {}),
+    ...(count(r.len) !== undefined && (r.len as number) <= 32 ? { len: Math.round(r.len as number) } : {}),
+    ...(scope !== undefined ? { f: scope } : {}),
+    ...(tl !== undefined ? { tl } : {}),
+    ...(r.cens === true ? { cens: true as const } : {}),
+    ...(r.v === 2 ? { v: 2 as const } : {}),
+    ...(te !== undefined ? { te } : {}),
   }
+}
+
+/** Haiku's reading of a message's size, read back: numbers in their ranges, anything else dropped. */
+export function scopeFrom(v: unknown): Scope | undefined {
+  if (v === null || typeof v !== 'object') return undefined
+  const r = v as Record<string, unknown>
+  const int = (x: unknown, lo: number, hi: number): number | undefined => (typeof x === 'number' && Number.isFinite(x) && x >= lo && x <= hi ? Math.round(x) : undefined)
+  const sc = int(r.sc, 0, 4)
+  const files = int(r.files, 0, 200)
+  const deliv = int(r.deliv, 1, 6)
+  const hm = typeof r.hm === 'number' && Number.isFinite(r.hm) && r.hm >= 0.05 && r.hm <= 1440 ? Math.round(r.hm * 100) / 100 : undefined
+  const out: Scope = {
+    ...(sc !== undefined ? { sc } : {}),
+    ...(files !== undefined ? { files } : {}),
+    ...(r.tests === 1 || r.tests === true ? { tests: 1 as const } : r.tests === 0 || r.tests === false ? { tests: 0 as const } : {}),
+    ...(r.research === 1 || r.research === true ? { research: 1 as const } : r.research === 0 || r.research === false ? { research: 0 as const } : {}),
+    ...(deliv !== undefined ? { deliv } : {}),
+    ...(hm !== undefined ? { hm } : {}),
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+function timelineFrom(v: unknown): Timeline | undefined {
+  if (v === null || typeof v !== 'object') return undefined
+  const r = v as Record<string, unknown>
+  const s = Array.isArray(r.s) ? r.s.filter((x): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0).slice(0, TIMELINE_STEPS) : []
+  const t = Array.isArray(r.t)
+    ? r.t
+        .filter((x): x is [number, number, number] => Array.isArray(x) && x.length === 3 && x.every(n => typeof n === 'number' && Number.isFinite(n) && n >= 0) && x[1] <= x[2])
+        .slice(0, TIMELINE_TODOS)
+        .map(x => [x[0], Math.round(x[1]), Math.round(x[2])] as [number, number, number])
+    : []
+  return s.length > 0 || t.length > 0 ? { s, ...(t.length > 0 ? { t } : {}) } : undefined
+}
+
+/** At most `max` of `xs`, evenly picked, the first and last among them. */
+function evenly<T>(xs: readonly T[], max: number): T[] {
+  if (xs.length <= max) return [...xs]
+  return Array.from({ length: max }, (_, i) => xs[Math.round((i * (xs.length - 1)) / (max - 1))] as T)
 }
 
 export async function readHistory($: EngineInterface): Promise<AnswerRecord[]> {
@@ -103,6 +175,61 @@ export async function readHistory($: EngineInterface): Promise<AnswerRecord[]> {
 
 export async function writeHistory($: EngineInterface, history: readonly AnswerRecord[]): Promise<void> {
   await $.store.set(HISTORY_KEY, history.slice(-HISTORY))
+}
+
+/** Two histories as one: each answer once, by when it ended, its folder's hash and its time; in order; the newest HISTORY. */
+export function mergeRecords(a: readonly AnswerRecord[], b: readonly AnswerRecord[], drop: readonly AnswerRecord[] = []): AnswerRecord[] {
+  // The same answer is the same record whole, as two machines or two sessions read it.
+  const key = (r: AnswerRecord): string => JSON.stringify(r)
+  const dropped = new Set(drop.map(key))
+  const seen = new Map<string, AnswerRecord>()
+  for (const r of [...a, ...b]) if (!dropped.has(key(r))) seen.set(key(r), r)
+  return [...seen.values()].sort((x, y) => x.at - y.at).slice(-HISTORY)
+}
+
+/**
+ * Adds answers to the history every session on this machine shares, and takes out one reopened: the history as the
+ * store holds it now, other sessions' answers since this one read it included, merged and written only if no session
+ * wrote in between; tried again if one did. Answers what the store holds after.
+ */
+export async function saveHistory($: EngineInterface, add: readonly AnswerRecord[], drop: readonly AnswerRecord[] = [], isMerge = false): Promise<AnswerRecord[]> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    // A Claude Code without versions in its store, or one that refuses the read: read and write it plainly.
+    let held: unknown
+    try {
+      held = await $.store.get(HISTORY_KEY, { isVersioned: true })
+    } catch {
+      held = await $.store.get(HISTORY_KEY)
+    }
+    const isVersioned = held !== null && typeof held === 'object' && !Array.isArray(held) && typeof (held as { version?: unknown }).version === 'number'
+    const value = isVersioned ? (held as { value: unknown }).value : held
+    const stored = Array.isArray(value) ? value.map(recordFrom).filter((r): r is AnswerRecord => r !== undefined) : []
+    // This session's new answers are new whatever they look like; only the one reopened is taken out.
+    const key = (r: AnswerRecord): string => JSON.stringify(r)
+    const dropped = new Set(drop.map(key))
+    // An import merges: an answer the store already holds is held once.
+    const merged = isMerge ? mergeRecords(stored, add, drop) : [...stored.filter(r => !dropped.has(key(r))), ...add].sort((x, y) => x.at - y.at).slice(-HISTORY)
+    if (!isVersioned) {
+      await $.store.set(HISTORY_KEY, merged)
+      return merged
+    }
+    let wrote: unknown
+    try {
+      wrote = await $.store.set(HISTORY_KEY, merged, { ifVersion: (held as { version: number }).version })
+    } catch {
+      await $.store.set(HISTORY_KEY, merged)
+      return merged
+    }
+    if ((wrote as { isSet?: unknown } | null)?.isSet !== false) return merged
+  }
+  const dropped = new Set(drop.map(r => JSON.stringify(r)))
+  return [...(await readHistory($)).filter(r => !dropped.has(JSON.stringify(r))), ...add].slice(-HISTORY)
+}
+
+/** Whether the shared history has answers this session has not: another session's, since it last read. */
+export function isBehind(mine: readonly AnswerRecord[], stored: readonly AnswerRecord[]): boolean {
+  const last = (xs: readonly AnswerRecord[]): string => (xs.length === 0 ? '' : `${xs[xs.length - 1]?.at}|${xs.length}`)
+  return last(mine) !== last(stored)
 }
 
 // ---- what the records teach ---------------------------------------------------------------------
@@ -123,6 +250,10 @@ export type Learned = {
   /** How many past answers had a first estimate, and how many of those came within HIT_WITHIN. */
   accuracy: { n: number; hits: number }
   total: number
+  /** The forecast, from MIN_FIT answers on: learned by `learnAll`, absent from `learn`. */
+  forecast?: Forecast
+  /** Of the answers whose first estimate was the forecast's range, how many fell inside it. */
+  calibration?: { n: number; held: number }
 }
 
 /** Working time: the answer's own time, less what it spent waiting on the person. */
@@ -185,7 +316,9 @@ export function kindCosts(records: readonly AnswerRecord[], weightOf: (i: number
 }
 
 /** What the records teach, worked out whole each time: some milliseconds for 500 records. */
-export function learn(history: readonly AnswerRecord[]): Learned {
+export function learn(all: readonly AnswerRecord[]): Learned {
+  // An interrupted answer teaches the forecast that its kind can take at least so long; the percentiles, nothing.
+  const history = all.filter(r => r.cens !== true)
   const newest = history.length - 1
   const weightOf = (i: number): number => 0.5 ** ((newest - i) / HALF_LIFE)
   const points = new Map<string, { v: number; w: number }[]>()
@@ -196,12 +329,15 @@ export function learn(history: readonly AnswerRecord[]): Learned {
   history.forEach((r, i) => {
     const v = activeOf(r)
     const w = weightOf(i)
-    for (const g of groupsOf(r)) points.set(g, [...(points.get(g) ?? []), { v, w }])
-    if (r.todos >= 2) {
-      for (const p of [r.project, '']) todoPoints.set(p, [...(todoPoints.get(p) ?? []), { v: v / r.todos, w }])
+    const push = <K, V>(map: Map<K, V[]>, key: K, value: V): void => {
+      const list = map.get(key)
+      if (list === undefined) map.set(key, [value])
+      else list.push(value)
     }
-    if (r.pipeline !== undefined && r.stages !== undefined && r.stages.length > 0) runs.set(r.pipeline, [...(runs.get(r.pipeline) ?? []), { stages: r.stages, total: v }])
-    if (r.est !== undefined) {
+    for (const g of groupsOf(r)) push(points, g, { v, w })
+    if (r.todos >= 2) for (const p of [r.project, '']) push(todoPoints, p, { v: v / r.todos, w })
+    if (r.pipeline !== undefined && r.stages !== undefined && r.stages.length > 0) push(runs, r.pipeline, { stages: r.stages, total: v })
+    if (r.est !== undefined && r.v !== 2) {
       estimated += 1
       const mid = (r.est[0] + r.est[1]) / 2
       if (mid > 0 && Math.abs(v - mid) <= HIT_WITHIN * mid) hits += 1
@@ -227,6 +363,49 @@ export function learn(history: readonly AnswerRecord[]): Learned {
 }
 
 export const NOTHING_LEARNED: Learned = learn([])
+
+/** A record as the forecast reads it: its labels, numbers and timeline, and its working time. */
+export function sampleOf(r: AnswerRecord): Sample {
+  return {
+    kinds: r.kinds,
+    ...(r.pipeline !== undefined ? { pipeline: r.pipeline } : {}),
+    project: r.project,
+    ...(r.model !== undefined ? { model: r.model } : {}),
+    ...(r.effort !== undefined ? { effort: r.effort } : {}),
+    ...(r.len !== undefined ? { len: r.len } : {}),
+    ...(r.f !== undefined ? { f: r.f } : {}),
+    active: activeOf(r),
+    ...(r.cens === true ? { cens: true } : {}),
+    ...(r.tl !== undefined ? { tl: r.tl } : {}),
+  }
+}
+
+/** The records' own percentiles as one more opinion beside the forecast's: the median of the group `priorOf` picks. */
+export const RECORDS: Expert = {
+  name: 'records',
+  train(past) {
+    const records = past.filter(s => s.cens !== true).map((s, i): AnswerRecord => ({ at: i, kinds: s.kinds as Kind[], ...(s.pipeline !== undefined ? { pipeline: s.pipeline } : {}), project: s.project, ms: s.active, waitedMs: 0, steps: 0, todos: 0, subagents: 0 }))
+    const learned = learn(records)
+    return c => {
+      const prior = priorOf(learned, { kinds: c.kinds as Kind[], ...(c.pipeline !== undefined ? { pipeline: c.pipeline } : {}), project: c.project })
+      return prior !== undefined && prior.mid > 0 ? Math.log(prior.mid) : undefined
+    }
+  },
+}
+
+export const EXPERTS: readonly Expert[] = [REGRESSION, NEIGHBOURS, RECORDS, HAIKU_GUESS]
+/** How many of the newest answers the forecast learns from. */
+const FORECAST_FROM = 1000
+
+/** What the records teach, the forecast and how well its ranges held included: what the pane estimates with. */
+export function learnAll(history: readonly AnswerRecord[]): Learned {
+  const learned = learn(history)
+  // The newest thousand: older answers weigh under a tenth by then, and the cost of learning stays some tenths of a second.
+  const forecast = history.length >= MIN_FIT ? learnForecast(history.slice(-FORECAST_FROM).map(sampleOf), EXPERTS) : undefined
+  const judged = history.filter(r => r.v === 2 && r.est !== undefined && r.cens !== true)
+  const held = judged.filter(r => activeOf(r) >= (r.est as [number, number])[0] && activeOf(r) <= (r.est as [number, number])[1]).length
+  return { ...learned, ...(forecast !== undefined ? { forecast } : {}), calibration: { n: judged.length, held } }
+}
 
 /** Where a starting estimate came from, most particular first. */
 export type Basis = 'pipeline' | 'kind' | 'parts' | 'all'
@@ -283,11 +462,28 @@ export type Run = {
   tasks: string[]
   /** Its working time when a task's report reopened it: from there on, what is left is a follow-up's wrap-up. */
   reopenedAt?: number
+  /** The main loop's model, short, and the effort of its first step. */
+  model?: string
+  effort?: string
+  /** The message's length, as log2 of its characters. */
+  len?: number
+  /** What Haiku read of the message's size. */
+  f?: Scope
+  /** Working time at each step of the main loop, and at each change of its todos: done and total. */
+  stepAt: number[]
+  todoAt: [number, number, number][]
+  /** The first estimate was the forecast's: a range meant to hold COVERAGE of answers. */
+  isForecast?: boolean
+  /** Haiku's reading of the todo list: at what working time, and minutes left. */
+  te?: [number, number]
+  /** The range last shown, as the working time it ends at, for a drawing that does not jump; and the bar's fill, which never goes back. */
+  shown?: { lo: number; hi: number; at: number; state: string }
+  barDone?: number
 }
 
 export function newRun(startedAt: number, cwd: string): Run {
   const folder = cwd.split(/[\\/]/).filter(Boolean).pop() ?? ''
-  return { startedAt, project: projectOf(cwd), folder: folder.slice(0, 40), kinds: ['other'], kindsFrom: 'pending', waitedMs: 0, steps: 0, todos: new Map(), doneAt: [], subagents: 0, stages: [], tasks: [] }
+  return { startedAt, project: projectOf(cwd), folder: folder.slice(0, 40), kinds: ['other'], kindsFrom: 'pending', waitedMs: 0, steps: 0, todos: new Map(), doneAt: [], subagents: 0, stages: [], tasks: [], stepAt: [], todoAt: [] }
 }
 
 /** Working time so far: from the message, less what was spent waiting on the person, a wait still going included. */
@@ -303,6 +499,14 @@ export function setTodos(run: Run, next: Map<string, TodoStatus>, now: number): 
   const at = activeNow(run, now)
   for (let i = before; i < after; i++) run.doneAt.push(at)
   if (after < before) run.doneAt.length = Math.max(0, after)
+  const last = run.todoAt[run.todoAt.length - 1]
+  if (last === undefined || last[1] !== after || last[2] !== next.size) run.todoAt.push([Math.round(at), after, next.size])
+}
+
+/** A step of the main loop began: its working time, for the answer's timeline. */
+export function noteStep(run: Run, now: number): void {
+  run.steps += 1
+  run.stepAt.push(Math.round(activeNow(run, now)))
 }
 
 /** A milestone of the answer's pipeline: a skill, a subagent's type, a workflow, a pipeline command. */
@@ -329,10 +533,96 @@ export type Estimate = {
   todos?: { done: number; total: number }
   stage?: { at: number; of: number }
   basis?: Basis | 'todos' | 'stages'
+  /** The middle of what is left. */
+  midMs?: number
+  /** From the forecast, and which of its opinions spoke; else the records' percentiles. */
+  source?: 'forecast' | 'records'
+  by?: string[]
 }
 
-/** The estimate of the answer running now. */
+/**
+ * What answers on this machine took before, as lines for Haiku beside a message: by kind in this project and
+ * anywhere, the last few here, and the long commands here. Labels and numbers alone, never a message or a path.
+ */
+export function historyFor(learned: Learned, history: readonly AnswerRecord[], project: string, commands: readonly { key: string; mid: number }[] = []): string {
+  const min = (ms: number): string => `${ms < 600_000 ? (ms / 60_000).toFixed(1) : Math.round(ms / 60_000)} min`
+  const lines: string[] = []
+  const tail = `@${project}`
+  const here = [...learned.groups].filter(([g, r]) => g.startsWith('k:') && g.endsWith(tail) && r.n >= 3).sort((a, b) => b[1].n - a[1].n).slice(0, 8)
+  if (here.length > 0) lines.push(`In this project, by kind, usual working time (middle half, answers): ${here.map(([g, r]) => `${g.slice(2, -tail.length)} ${min(r.lo)}–${min(r.hi)} (${r.n})`).join('; ')}`)
+  const anywhere = [...learned.groups].filter(([g, r]) => g.startsWith('k:') && !g.includes('@') && r.n >= 3).sort((a, b) => b[1].n - a[1].n).slice(0, 6)
+  if (anywhere.length > 0) lines.push(`In every project: ${anywhere.map(([g, r]) => `${g.slice(2)} ${min(r.lo)}–${min(r.hi)} (${r.n})`).join('; ')}`)
+  const last = history.filter(r => r.project === project && r.cens !== true).slice(-6)
+  if (last.length > 0) lines.push(`The last answers here: ${last.map(r => `${(r.pipeline ?? r.kinds.join('+')).slice(0, 40)} ${min(activeOf(r))}`).join('; ')}`)
+  if (commands.length > 0) lines.push(`Commands here usually take: ${commands.map(c => `${c.key.slice(0, 40)} ${min(c.mid)}`).join('; ')}`)
+  return lines.length > 0 ? lines.join('\n') : 'No answers on this machine yet.'
+}
+
+/** The case the forecast reads of the answer running now. */
+export function caseOfRun(run: Run): Case {
+  return {
+    kinds: run.kinds,
+    ...(run.pipeline !== undefined ? { pipeline: run.pipeline } : {}),
+    project: run.project,
+    ...(run.model !== undefined ? { model: run.model } : {}),
+    ...(run.effort !== undefined ? { effort: run.effort } : {}),
+    ...(run.len !== undefined ? { len: run.len } : {}),
+    ...(run.f !== undefined ? { f: run.f } : {}),
+  }
+}
+
+/** The least the calls running now still need, and at most, where they have a range of usual times. */
+function floorsOf(running: readonly Running[]): { floor: number; floorHi: number } {
+  const floor = Math.max(0, ...running.map(r => (r.expectedMs !== undefined ? r.expectedMs - r.elapsedMs : 0)))
+  return { floor, floorHi: Math.max(floor, ...running.map(r => (r.hiMs !== undefined ? r.hiMs - r.elapsedMs : 0))) }
+}
+
+/**
+ * The estimate of the answer running now. With a forecast learned, its calibrated time left given the time spent,
+ * blended with the model of moments as that has answers behind it, and with the todos or the pipeline's course
+ * while it is young; the calls running set the least. Without one, the records' percentiles, as before.
+ */
 export function estimateOf(run: Run, now: number, learned: Learned, running: readonly Running[]): Estimate {
+  const base = estimateByRecords(run, now, learned, running)
+  const fc = learned.forecast
+  if (fc === undefined || run.kindsFrom === 'pending' || run.reopenedAt !== undefined) return base
+  const op = opinionOf(fc, caseOfRun(run))
+  if (op === undefined) return base
+  const activeMs = base.activeMs
+  const whole = leftOf(fc, op.mu, activeMs)
+  const sw = snapshotWeight(fc.snapshot)
+  const doneCount = [...run.todos.values()].filter(x => x === 'completed').length
+  const moment: Moment = { elapsed: activeMs, steps: run.steps, ...(run.todos.size > 0 ? { todos: { done: doneCount, total: run.todos.size, ...(run.doneAt[doneCount - 1] !== undefined ? { lastDoneAt: run.doneAt[doneCount - 1] as number } : {}) } } : {}) }
+  let left: { lo: number; mid: number; hi: number } | undefined = whole === 'long' ? undefined : whole
+  if (fc.snapshot !== undefined && activeMs > 1_000) {
+    const snap = snapshotLeft(fc.snapshot, op.mu, moment, fc.alpha)
+    left = left === undefined ? snap : blendLeft(snap, left, sw)
+  }
+  // The todos and a pipeline's course, where they speak, beside the forecast while the model of moments is young.
+  if (left !== undefined && (base.basis === 'todos' || base.basis === 'stages') && base.loMs !== undefined && base.hiMs !== undefined) {
+    left = blendLeft({ lo: base.loMs, mid: base.midMs ?? Math.sqrt(base.loMs * base.hiMs), hi: base.hiMs }, left, 0.5 * (1 - sw))
+  }
+  // Haiku's reading of the todo list, with `todoEstimate`: one more opinion, a quarter of the say.
+  if (left !== undefined && run.te !== undefined) {
+    const rest = run.te[1] * 60_000 - (activeMs - run.te[0])
+    if (rest > 0) left = blendLeft({ lo: rest * 0.6, mid: rest, hi: rest * 1.6 }, left, 0.25 * (1 - sw))
+  }
+  const { floor, floorHi } = floorsOf(running)
+  const waiting = run.waitingSince !== undefined ? ('waiting' as const) : undefined
+  const total = run.todos.size
+  const todos = total > 0 ? { todos: { done: doneCount, total } } : {}
+  const extra = { ...todos, ...(base.stage !== undefined ? { stage: base.stage } : {}), source: 'forecast' as const, by: op.by, ...(base.basis !== undefined ? { basis: base.basis } : {}) }
+  if (left === undefined) {
+    if (floor >= QUICK_MS) return { state: waiting ?? 'atLeast', activeMs, elapsedMs: base.elapsedMs, loMs: floor, hiMs: floorHi, midMs: floor, ...extra }
+    return { state: waiting ?? 'long', activeMs, elapsedMs: base.elapsedMs, ...extra }
+  }
+  const lo = Math.max(left.lo, floor)
+  const hi = Math.max(left.hi, lo, floor > 0 && lo === floor ? floorHi : 0)
+  return { state: waiting ?? 'estimate', activeMs, elapsedMs: base.elapsedMs, loMs: lo, hiMs: hi, midMs: Math.min(hi, Math.max(lo, left.mid)), ...extra }
+}
+
+/** The estimate from the records' percentiles, the todos and a pipeline's course alone: before a forecast is learned. */
+export function estimateByRecords(run: Run, now: number, learned: Learned, running: readonly Running[]): Estimate {
   const activeMs = activeNow(run, now)
   const elapsedMs = Math.max(0, now - run.startedAt)
   const total = [...run.todos.values()].length
@@ -409,11 +699,38 @@ export function estimateOf(run: Run, now: number, learned: Learned, running: rea
   }
   lo = Math.max(lo, floor)
   hi = Math.max(hi, lo, floor > 0 && lo === floor ? floorHi : 0)
-  return { state: waiting?.state ?? 'estimate', activeMs, elapsedMs, loMs: lo, hiMs: hi, ...todos, ...(stage !== undefined ? { stage } : {}), ...(basis !== undefined ? { basis } : {}) }
+  const midMs = prior !== undefined && basis === prior.basis ? Math.min(hi, Math.max(lo, prior.mid - activeMs)) : Math.sqrt(Math.max(1, lo) * Math.max(1, hi))
+  return { state: waiting?.state ?? 'estimate', activeMs, elapsedMs, loMs: lo, hiMs: hi, midMs, ...todos, ...(stage !== undefined ? { stage } : {}), ...(basis !== undefined ? { basis } : {}), source: 'records' }
+}
+
+/**
+ * The estimate as the pane draws it: the range eased toward a new one over a few seconds, as the working time it
+ * ends at, so it does not jump with each step, but at once when it changes by more than half again or its state does.
+ */
+export function smoothed(run: Run, est: Estimate, now: number): Estimate {
+  if (est.loMs === undefined || est.hiMs === undefined || (est.state !== 'estimate' && est.state !== 'atLeast')) {
+    run.shown = undefined
+    return est
+  }
+  const endLo = est.activeMs + est.loMs
+  const endHi = est.activeMs + est.hiMs
+  const was = run.shown
+  if (was === undefined || was.state !== est.state || Math.abs(Math.log(endHi / was.hi)) > Math.log(1.5) || Math.abs(Math.log(endLo / Math.max(1, was.lo))) > Math.log(1.5)) {
+    run.shown = { lo: endLo, hi: endHi, at: now, state: est.state }
+    return est
+  }
+  const a = 1 - Math.exp(-Math.max(0, now - was.at) / 2_500)
+  const ease = (from: number, to: number): number => Math.exp(Math.log(Math.max(1, from)) + a * (Math.log(Math.max(1, to)) - Math.log(Math.max(1, from))))
+  const lo = ease(was.lo, endLo)
+  const hi = Math.max(lo, ease(was.hi, endHi))
+  run.shown = { lo, hi, at: now, state: est.state }
+  const loMs = Math.max(0, lo - est.activeMs)
+  const hiMs = Math.max(loMs, hi - est.activeMs)
+  return { ...est, loMs, hiMs, ...(est.midMs !== undefined ? { midMs: Math.min(hiMs, Math.max(loMs, est.midMs)) } : {}) }
 }
 
 /** The record an answer that ran to its end leaves. */
-export function recordOf(run: Run, now: number, usdNow?: number): AnswerRecord {
+export function recordOf(run: Run, now: number, usdNow?: number, isInterrupted = false): AnswerRecord {
   const usd = usdNow !== undefined && run.usdAtStart !== undefined ? Math.max(0, usdNow - run.usdAtStart) : undefined
   const waitedMs = run.waitedMs + (run.waitingSince !== undefined ? now - run.waitingSince : 0)
   const ms = Math.max(1, now - run.startedAt)
@@ -430,6 +747,16 @@ export function recordOf(run: Run, now: number, usdNow?: number): AnswerRecord {
     ...(run.pipeline !== undefined && run.stages.length > 0 ? { stages: run.stages.slice(0, STAGES) } : {}),
     ...(run.est !== undefined ? { est: [Math.round(run.est[0]), Math.round(run.est[1])] as [number, number] } : {}),
     ...(usd !== undefined ? { usd: Math.round(usd * 1e6) / 1e6 } : {}),
+    ...(run.model !== undefined && LABEL.test(run.model) ? { model: run.model } : {}),
+    ...(run.effort !== undefined && LABEL.test(run.effort) ? { effort: run.effort } : {}),
+    ...(run.len !== undefined ? { len: run.len } : {}),
+    ...(run.f !== undefined ? { f: run.f } : {}),
+    ...(run.stepAt.length > 0 || run.todoAt.length > 0
+      ? { tl: { s: evenly(run.stepAt, TIMELINE_STEPS).map(x => Math.round(x / 100) * 100), ...(run.todoAt.length > 0 ? { t: evenly(run.todoAt, TIMELINE_TODOS) } : {}) } }
+      : {}),
+    ...(isInterrupted ? { cens: true as const } : {}),
+    ...(run.isForecast === true && run.est !== undefined ? { v: 2 as const } : {}),
+    ...(run.te !== undefined ? { te: [Math.round(run.te[0]), run.te[1]] as [number, number] } : {}),
   }
 }
 
@@ -443,7 +770,7 @@ export function endedOf(record: AnswerRecord): Ended {
     tookMs: record.ms,
     activeMs,
     ...(record.est !== undefined ? { est: record.est } : {}),
-    ...(mid !== undefined ? { isHit: Math.abs(activeMs - mid) <= HIT_WITHIN * mid } : {}),
+    ...(record.est !== undefined && record.v === 2 ? { isHit: activeMs >= record.est[0] && activeMs <= record.est[1] } : mid !== undefined ? { isHit: Math.abs(activeMs - mid) <= HIT_WITHIN * mid } : {}),
     ...(record.usd !== undefined ? { usd: record.usd } : {}),
   }
 }
@@ -475,7 +802,7 @@ export function milestoneOf(tool: string, input: Record<string, unknown>, key: s
 // ---- what the module holds ----------------------------------------------------------------------
 
 /** The answer running now and how the last one ended, the records and what they teach. A reload starts it over. */
-export const live: { run?: Run; ended?: Ended; history: AnswerRecord[]; learned: Learned; cwd: string; last?: Run } = { history: [], learned: NOTHING_LEARNED, cwd: '' }
+export const live: { run?: Run; ended?: Ended; history: AnswerRecord[]; learned: Learned; cwd: string; last?: Run; reopened?: AnswerRecord } = { history: [], learned: NOTHING_LEARNED, cwd: '' }
 
 /**
  * A background task of the last answer reported back and Claude takes up its result: that answer reopens, its record
@@ -488,7 +815,9 @@ export function reopen(task: string, now?: number): Run | undefined {
   const kept = live.history[live.history.length - 1]
   if (kept !== undefined && kept.at >= last.startedAt && kept.project === last.project) {
     live.history = live.history.slice(0, -1)
-    live.learned = learn(live.history)
+    live.learned = learnAll(live.history)
+    // Taken out of the shared history too, when the answer is saved again whole.
+    live.reopened = kept
   }
   // The first estimate stays the one that is judged; the time between the reply and the report is the answer's own.
   live.run = last
@@ -511,4 +840,5 @@ export function rebase(run: Run, now: number, leftMs: number | undefined): void 
 export function noteFirstEstimate(run: Run, est: Estimate): void {
   if (run.est !== undefined || run.kindsFrom === 'pending' || est.state !== 'estimate' || est.loMs === undefined || est.hiMs === undefined) return
   run.est = [est.activeMs + est.loMs, est.activeMs + est.hiMs]
+  run.isForecast = est.source === 'forecast'
 }

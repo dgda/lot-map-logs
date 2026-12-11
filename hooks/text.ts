@@ -123,6 +123,31 @@ export type Strings = {
     moreRunning: (n: number) => string
     moreBackground: (n: number) => string
     inTerminal: string
+    /** How the forecast's ranges held: of how many answers, and the share they aim at. */
+    held: (percent: number, n: number, aim: number) => string
+    /** What `/lot-map-stats`, `/lot-map-export` and `/lot-map-import` say. */
+    statsCommand: string
+    exportCommand: string
+    importCommand: string
+    exported: (n: number, file: string) => string
+    imported: (added: number, total: number) => string
+    importNone: (file: string) => string
+    stats: {
+      title: string
+      learned: (n: number, timelines: number, interrupted: number) => string
+      noForecast: (n: number, need: number) => string
+      held: (percent: number, n: number, aim: number) => string
+      noHeld: (aim: number) => string
+      unseen: (percent: number, n: number, miss: string) => string
+      weights: (list: string) => string
+      moments: (n: number, weight: number) => string
+      noMoments: (have: number, need: number) => string
+      replay: string
+      row: (name: string, held: number, byPoint: string, width: string, miss: string, score: string) => string
+      forecast: string
+      records: string
+      expert: { regression: string; neighbours: string; records: string; haiku: string }
+    }
     kinds: Record<'question' | 'fix' | 'build' | 'review' | 'research' | 'test' | 'pipeline' | 'other', string>
   }
 }
@@ -244,6 +269,29 @@ const en: Strings = {
     moreRunning: n => `+${n} more running`,
     moreBackground: n => `+${n} more in background`,
     inTerminal: 'in the Terminal panel',
+    held: (percent, n, aim) => `${aim}% ranges held ${percent}% of ${n}`,
+    statsCommand: 'Show how accurate the answer progress estimates are',
+    exportCommand: 'Write the answer history to lot-map-history.json in this folder',
+    importCommand: 'Merge lot-map-history.json from this folder into the answer history',
+    exported: (n, file) => `Wrote ${n} answers to ${file} in this folder. Copy it to the same folder on your other machine and run /lot-map-import there. It holds labels and numbers, never a message or a path.`,
+    imported: (added, total) => `Merged: ${added} answers added, ${total} kept.`,
+    importNone: file => `No ${file} in this folder, or not one this mod wrote.`,
+    stats: {
+      title: 'Answer progress: how accurate',
+      learned: (n, timelines, interrupted) => `Learned from ${n} answers: ${timelines} with a timeline, ${interrupted} interrupted.`,
+      noForecast: (n, need) => `The forecast starts at ${need} answers; ${n} so far. Until then the records' percentiles estimate.`,
+      held: (percent, n, aim) => `The ranges shown held ${percent}% of ${n} answers, aiming at ${aim}%.`,
+      noHeld: aim => `No answer has ended under a forecast range yet; they aim to hold ${aim}%.`,
+      unseen: (percent, n, miss) => `On answers it had not seen: held ${percent}% of ${n}, typical miss of the middle ${miss}.`,
+      weights: list => `Opinions, by how right they have been lately: ${list}`,
+      moments: (n, weight) => `Time left during an answer: from ${n} answers' timelines, ${weight}% of the say.`,
+      noMoments: (have, need) => `Time left during an answer: not yet, it needs ${need} answers with a timeline (${have} so far).`,
+      replay: 'Replayed on this machine\'s answers, unseen (held at start / ¼ / ½ / ¾, width, miss, score; lower score is better):',
+      row: (name, held, byPoint, width, miss, score) => `- ${name}: held ${held}% (${byPoint}), width ${width}, miss ${miss}, score ${score}`,
+      forecast: 'forecast',
+      records: 'records\' percentiles',
+      expert: { regression: 'regression', neighbours: 'similar answers', records: 'percentiles', haiku: 'Haiku' },
+    },
     kinds: { question: 'question', fix: 'small fix', build: 'build/refactor', review: 'review', research: 'research', test: 'run/test', pipeline: 'pipeline', other: 'other' },
   },
 }
@@ -365,6 +413,29 @@ const ru: Strings = {
     moreRunning: n => `ещё ${n} выполняется`,
     moreBackground: n => `ещё ${n} в фоне`,
     inTerminal: 'в панели терминала',
+    held: (percent, n, aim) => `${aim}% диапазонов: попадание ${percent}% из ${n}`,
+    statsCommand: 'Показать точность оценок хода ответа',
+    exportCommand: 'Записать историю ответов в lot-map-history.json в этой папке',
+    importCommand: 'Добавить lot-map-history.json из этой папки в историю ответов',
+    exported: (n, file) => `Записано ответов: ${n}, в ${file} в этой папке. Скопируйте его в ту же папку на другом компьютере и выполните там /lot-map-import. В нём только метки и числа.`,
+    imported: (added, total) => `Объединено: добавлено ${added}, всего ${total}.`,
+    importNone: file => `В этой папке нет ${file}, или его записал не этот мод.`,
+    stats: {
+      title: 'Ход ответа: точность',
+      learned: (n, timelines, interrupted) => `Обучено на ${n} ответах: с хронологией ${timelines}, прерванных ${interrupted}.`,
+      noForecast: (n, need) => `Прогноз начнётся с ${need} ответов; пока ${n}. До тех пор оценивают процентили.`,
+      held: (percent, n, aim) => `Показанные диапазоны: попадание ${percent}% из ${n}, цель ${aim}%.`,
+      noHeld: aim => `Ещё ни один ответ не завершился под диапазоном прогноза; цель ${aim}%.`,
+      unseen: (percent, n, miss) => `На невиданных ответах: попадание ${percent}% из ${n}, типичный промах середины ${miss}.`,
+      weights: list => `Мнения, по недавней точности: ${list}`,
+      moments: (n, weight) => `Остаток во время ответа: по хронологии ${n} ответов, вес ${weight}%.`,
+      noMoments: (have, need) => `Остаток во время ответа: пока нет, нужно ${need} ответов с хронологией (есть ${have}).`,
+      replay: 'Повтор на ответах этого компьютера, невиданных (попадание в начале / ¼ / ½ / ¾, ширина, промах, балл; меньше — лучше):',
+      row: (name, held, byPoint, width, miss, score) => `- ${name}: попадание ${held}% (${byPoint}), ширина ${width}, промах ${miss}, балл ${score}`,
+      forecast: 'прогноз',
+      records: 'процентили',
+      expert: { regression: 'регрессия', neighbours: 'похожие ответы', records: 'процентили', haiku: 'Haiku' },
+    },
     kinds: { question: 'вопрос', fix: 'мелкая правка', build: 'разработка', review: 'ревью', research: 'исследование', test: 'тесты', pipeline: 'конвейер', other: 'другое' },
   },
 }
@@ -486,6 +557,29 @@ const es: Strings = {
     moreRunning: n => `+${n} más en curso`,
     moreBackground: n => `+${n} más en segundo plano`,
     inTerminal: 'en el panel Terminal',
+    held: (percent, n, aim) => `rangos del ${aim}%: acertaron ${percent}% de ${n}`,
+    statsCommand: 'Mostrar la precisión de las estimaciones del progreso',
+    exportCommand: 'Escribir el historial de respuestas en lot-map-history.json en esta carpeta',
+    importCommand: 'Combinar lot-map-history.json de esta carpeta con el historial',
+    exported: (n, file) => `${n} respuestas escritas en ${file} en esta carpeta. Cópialo a la misma carpeta en tu otro equipo y ejecuta /lot-map-import allí. Solo guarda etiquetas y números.`,
+    imported: (added, total) => `Combinado: ${added} respuestas añadidas, ${total} en total.`,
+    importNone: file => `No hay ${file} en esta carpeta, o no lo escribió este mod.`,
+    stats: {
+      title: 'Progreso de la respuesta: precisión',
+      learned: (n, timelines, interrupted) => `Aprendido de ${n} respuestas: ${timelines} con cronología, ${interrupted} interrumpidas.`,
+      noForecast: (n, need) => `La previsión empieza con ${need} respuestas; van ${n}. Hasta entonces estiman los percentiles.`,
+      held: (percent, n, aim) => `Los rangos mostrados acertaron ${percent}% de ${n} respuestas, con objetivo ${aim}%.`,
+      noHeld: aim => `Ninguna respuesta ha terminado aún bajo un rango de la previsión; el objetivo es ${aim}%.`,
+      unseen: (percent, n, miss) => `En respuestas no vistas: acertó ${percent}% de ${n}, fallo típico del centro ${miss}.`,
+      weights: list => `Opiniones, según su acierto reciente: ${list}`,
+      moments: (n, weight) => `Tiempo restante durante la respuesta: de las cronologías de ${n} respuestas, ${weight}% del peso.`,
+      noMoments: (have, need) => `Tiempo restante durante la respuesta: aún no, necesita ${need} respuestas con cronología (hay ${have}).`,
+      replay: 'Repetido sobre las respuestas de este equipo, no vistas (acierto al inicio / ¼ / ½ / ¾, ancho, fallo, puntuación; menor es mejor):',
+      row: (name, held, byPoint, width, miss, score) => `- ${name}: acierto ${held}% (${byPoint}), ancho ${width}, fallo ${miss}, puntuación ${score}`,
+      forecast: 'previsión',
+      records: 'percentiles',
+      expert: { regression: 'regresión', neighbours: 'respuestas parecidas', records: 'percentiles', haiku: 'Haiku' },
+    },
     kinds: { question: 'pregunta', fix: 'arreglo', build: 'desarrollo', review: 'revisión', research: 'investigación', test: 'pruebas', pipeline: 'pipeline', other: 'otro' },
   },
 }
@@ -607,6 +701,29 @@ const fr: Strings = {
     moreRunning: n => `+${n} autres en cours`,
     moreBackground: n => `+${n} autres en arrière-plan`,
     inTerminal: 'dans le panneau Terminal',
+    held: (percent, n, aim) => `plages à ${aim} % : ${percent} % tenues sur ${n}`,
+    statsCommand: 'Afficher la précision des estimations de la progression',
+    exportCommand: 'Écrire l’historique des réponses dans lot-map-history.json dans ce dossier',
+    importCommand: 'Fusionner lot-map-history.json de ce dossier dans l’historique',
+    exported: (n, file) => `${n} réponses écrites dans ${file} dans ce dossier. Copiez-le dans le même dossier sur votre autre machine et lancez /lot-map-import là-bas. Il ne contient que des libellés et des nombres.`,
+    imported: (added, total) => `Fusionné : ${added} réponses ajoutées, ${total} au total.`,
+    importNone: file => `Pas de ${file} dans ce dossier, ou pas un fichier écrit par ce mod.`,
+    stats: {
+      title: 'Progression de la réponse : précision',
+      learned: (n, timelines, interrupted) => `Appris de ${n} réponses : ${timelines} avec chronologie, ${interrupted} interrompues.`,
+      noForecast: (n, need) => `La prévision commence à ${need} réponses ; ${n} pour l’instant. D’ici là, les percentiles estiment.`,
+      held: (percent, n, aim) => `Les plages affichées ont tenu ${percent} % de ${n} réponses, visant ${aim} %.`,
+      noHeld: aim => `Aucune réponse n’a encore fini sous une plage de la prévision ; elles visent ${aim} %.`,
+      unseen: (percent, n, miss) => `Sur des réponses non vues : ${percent} % tenues sur ${n}, écart typique du milieu ${miss}.`,
+      weights: list => `Avis, selon leur justesse récente : ${list}`,
+      moments: (n, weight) => `Temps restant pendant la réponse : d’après les chronologies de ${n} réponses, ${weight} % du poids.`,
+      noMoments: (have, need) => `Temps restant pendant la réponse : pas encore, il faut ${need} réponses avec chronologie (${have} pour l’instant).`,
+      replay: 'Rejoué sur les réponses de cette machine, non vues (tenues au début / ¼ / ½ / ¾, largeur, écart, score ; plus bas est meilleur) :',
+      row: (name, held, byPoint, width, miss, score) => `- ${name} : tenues ${held} % (${byPoint}), largeur ${width}, écart ${miss}, score ${score}`,
+      forecast: 'prévision',
+      records: 'percentiles',
+      expert: { regression: 'régression', neighbours: 'réponses semblables', records: 'percentiles', haiku: 'Haiku' },
+    },
     kinds: { question: 'question', fix: 'correctif', build: 'développement', review: 'revue', research: 'recherche', test: 'tests', pipeline: 'pipeline', other: 'autre' },
   },
 }
@@ -728,6 +845,29 @@ const de: Strings = {
     moreRunning: n => `+${n} weitere laufen`,
     moreBackground: n => `+${n} weitere im Hintergrund`,
     inTerminal: 'im Terminal-Bereich',
+    held: (percent, n, aim) => `${aim}-%-Spannen: ${percent} % von ${n} getroffen`,
+    statsCommand: 'Zeigen, wie genau die Schätzungen des Antwortfortschritts sind',
+    exportCommand: 'Den Antwortverlauf in lot-map-history.json in diesem Ordner schreiben',
+    importCommand: 'lot-map-history.json aus diesem Ordner in den Antwortverlauf übernehmen',
+    exported: (n, file) => `${n} Antworten in ${file} in diesem Ordner geschrieben. Kopiere die Datei auf dem anderen Rechner in denselben Ordner und führe dort /lot-map-import aus. Sie enthält nur Bezeichnungen und Zahlen.`,
+    imported: (added, total) => `Zusammengeführt: ${added} Antworten hinzugefügt, ${total} insgesamt.`,
+    importNone: file => `Keine ${file} in diesem Ordner, oder keine von diesem Mod geschriebene.`,
+    stats: {
+      title: 'Antwortfortschritt: Genauigkeit',
+      learned: (n, timelines, interrupted) => `Gelernt aus ${n} Antworten: ${timelines} mit Zeitverlauf, ${interrupted} abgebrochen.`,
+      noForecast: (n, need) => `Die Prognose beginnt bei ${need} Antworten; bisher ${n}. Bis dahin schätzen die Perzentile.`,
+      held: (percent, n, aim) => `Die gezeigten Spannen trafen ${percent} % von ${n} Antworten, Ziel ${aim} %.`,
+      noHeld: aim => `Noch keine Antwort endete unter einer Prognosespanne; Ziel ${aim} %.`,
+      unseen: (percent, n, miss) => `Bei ungesehenen Antworten: ${percent} % von ${n} getroffen, typische Abweichung der Mitte ${miss}.`,
+      weights: list => `Meinungen, nach ihrer jüngsten Treffsicherheit: ${list}`,
+      moments: (n, weight) => `Restzeit während der Antwort: aus den Zeitverläufen von ${n} Antworten, ${weight} % Gewicht.`,
+      noMoments: (have, need) => `Restzeit während der Antwort: noch nicht, braucht ${need} Antworten mit Zeitverlauf (bisher ${have}).`,
+      replay: 'Nachgespielt auf den Antworten dieses Rechners, ungesehen (Treffer am Anfang / ¼ / ½ / ¾, Breite, Abweichung, Wert; niedriger ist besser):',
+      row: (name, held, byPoint, width, miss, score) => `- ${name}: Treffer ${held} % (${byPoint}), Breite ${width}, Abweichung ${miss}, Wert ${score}`,
+      forecast: 'Prognose',
+      records: 'Perzentile',
+      expert: { regression: 'Regression', neighbours: 'ähnliche Antworten', records: 'Perzentile', haiku: 'Haiku' },
+    },
     kinds: { question: 'Frage', fix: 'kleine Korrektur', build: 'Entwicklung', review: 'Review', research: 'Recherche', test: 'Tests', pipeline: 'Pipeline', other: 'Sonstiges' },
   },
 }
@@ -849,6 +989,29 @@ const it: Strings = {
     moreRunning: n => `+${n} altri in corso`,
     moreBackground: n => `+${n} altri in background`,
     inTerminal: 'nel pannello Terminale',
+    held: (percent, n, aim) => `intervalli al ${aim}%: centrati ${percent}% di ${n}`,
+    statsCommand: 'Mostra quanto sono precise le stime di avanzamento',
+    exportCommand: 'Scrivi la cronologia delle risposte in lot-map-history.json in questa cartella',
+    importCommand: 'Unisci lot-map-history.json di questa cartella alla cronologia',
+    exported: (n, file) => `${n} risposte scritte in ${file} in questa cartella. Copialo nella stessa cartella sull’altro computer ed esegui lì /lot-map-import. Contiene solo etichette e numeri.`,
+    imported: (added, total) => `Unite: ${added} risposte aggiunte, ${total} in tutto.`,
+    importNone: file => `Nessun ${file} in questa cartella, o non scritto da questo mod.`,
+    stats: {
+      title: 'Avanzamento della risposta: precisione',
+      learned: (n, timelines, interrupted) => `Imparato da ${n} risposte: ${timelines} con cronologia, ${interrupted} interrotte.`,
+      noForecast: (n, need) => `La previsione parte da ${need} risposte; finora ${n}. Fino ad allora stimano i percentili.`,
+      held: (percent, n, aim) => `Gli intervalli mostrati hanno centrato ${percent}% di ${n} risposte, puntando al ${aim}%.`,
+      noHeld: aim => `Nessuna risposta è ancora finita sotto un intervallo della previsione; puntano al ${aim}%.`,
+      unseen: (percent, n, miss) => `Su risposte mai viste: centrati ${percent}% di ${n}, scarto tipico del centro ${miss}.`,
+      weights: list => `Pareri, per precisione recente: ${list}`,
+      moments: (n, weight) => `Tempo rimasto durante la risposta: dalle cronologie di ${n} risposte, ${weight}% del peso.`,
+      noMoments: (have, need) => `Tempo rimasto durante la risposta: non ancora, servono ${need} risposte con cronologia (finora ${have}).`,
+      replay: 'Ripetuto sulle risposte di questo computer, mai viste (centrati all’inizio / ¼ / ½ / ¾, ampiezza, scarto, punteggio; più basso è meglio):',
+      row: (name, held, byPoint, width, miss, score) => `- ${name}: centrati ${held}% (${byPoint}), ampiezza ${width}, scarto ${miss}, punteggio ${score}`,
+      forecast: 'previsione',
+      records: 'percentili',
+      expert: { regression: 'regressione', neighbours: 'risposte simili', records: 'percentili', haiku: 'Haiku' },
+    },
     kinds: { question: 'domanda', fix: 'piccola correzione', build: 'sviluppo', review: 'revisione', research: 'ricerca', test: 'test', pipeline: 'pipeline', other: 'altro' },
   },
 }
@@ -971,6 +1134,29 @@ const pt: Strings = {
     moreRunning: n => `+${n} mais em curso`,
     moreBackground: n => `+${n} mais em segundo plano`,
     inTerminal: 'no painel Terminal',
+    held: (percent, n, aim) => `intervalos de ${aim}%: acertaram ${percent}% de ${n}`,
+    statsCommand: 'Mostrar a precisão das estimativas de progresso',
+    exportCommand: 'Escrever o histórico de respostas em lot-map-history.json nesta pasta',
+    importCommand: 'Juntar lot-map-history.json desta pasta ao histórico',
+    exported: (n, file) => `${n} respostas escritas em ${file} nesta pasta. Copie-o para a mesma pasta no outro computador e execute lá /lot-map-import. Só guarda etiquetas e números.`,
+    imported: (added, total) => `Junto: ${added} respostas acrescentadas, ${total} no total.`,
+    importNone: file => `Não há ${file} nesta pasta, ou não foi escrito por este mod.`,
+    stats: {
+      title: 'Progresso da resposta: precisão',
+      learned: (n, timelines, interrupted) => `Aprendido de ${n} respostas: ${timelines} com cronologia, ${interrupted} interrompidas.`,
+      noForecast: (n, need) => `A previsão começa às ${need} respostas; ${n} até agora. Até lá estimam os percentis.`,
+      held: (percent, n, aim) => `Os intervalos mostrados acertaram ${percent}% de ${n} respostas, com alvo de ${aim}%.`,
+      noHeld: aim => `Nenhuma resposta terminou ainda sob um intervalo da previsão; o alvo é ${aim}%.`,
+      unseen: (percent, n, miss) => `Em respostas não vistas: acertou ${percent}% de ${n}, desvio típico do meio ${miss}.`,
+      weights: list => `Opiniões, pelo acerto recente: ${list}`,
+      moments: (n, weight) => `Tempo restante durante a resposta: das cronologias de ${n} respostas, ${weight}% do peso.`,
+      noMoments: (have, need) => `Tempo restante durante a resposta: ainda não, precisa de ${need} respostas com cronologia (${have} até agora).`,
+      replay: 'Repetido nas respostas deste computador, não vistas (acerto no início / ¼ / ½ / ¾, largura, desvio, pontuação; mais baixo é melhor):',
+      row: (name, held, byPoint, width, miss, score) => `- ${name}: acerto ${held}% (${byPoint}), largura ${width}, desvio ${miss}, pontuação ${score}`,
+      forecast: 'previsão',
+      records: 'percentis',
+      expert: { regression: 'regressão', neighbours: 'respostas parecidas', records: 'percentis', haiku: 'Haiku' },
+    },
     kinds: { question: 'pergunta', fix: 'correção', build: 'desenvolvimento', review: 'revisão', research: 'pesquisa', test: 'testes', pipeline: 'pipeline', other: 'outro' },
   },
 }
@@ -1096,6 +1282,29 @@ const vi: Strings = {
     moreRunning: n => `+${n} việc khác đang chạy`,
     moreBackground: n => `+${n} việc khác chạy nền`,
     inTerminal: 'trong bảng Terminal',
+    held: (percent, n, aim) => `khoảng ${aim}%: trúng ${percent}% trong ${n}`,
+    statsCommand: 'Xem độ chính xác của ước tính tiến độ trả lời',
+    exportCommand: 'Ghi lịch sử trả lời vào lot-map-history.json trong thư mục này',
+    importCommand: 'Gộp lot-map-history.json trong thư mục này vào lịch sử trả lời',
+    exported: (n, file) => `Đã ghi ${n} câu trả lời vào ${file} trong thư mục này. Chép nó vào cùng thư mục trên máy kia rồi chạy /lot-map-import ở đó. Tệp chỉ chứa nhãn và số.`,
+    imported: (added, total) => `Đã gộp: thêm ${added} câu trả lời, tổng ${total}.`,
+    importNone: file => `Không có ${file} trong thư mục này, hoặc không phải do mod này ghi.`,
+    stats: {
+      title: 'Tiến độ trả lời: độ chính xác',
+      learned: (n, timelines, interrupted) => `Học từ ${n} câu trả lời: ${timelines} có dòng thời gian, ${interrupted} bị ngắt.`,
+      noForecast: (n, need) => `Dự báo bắt đầu từ ${need} câu trả lời; hiện có ${n}. Trước đó, bách phân vị ước tính.`,
+      held: (percent, n, aim) => `Các khoảng đã hiển thị trúng ${percent}% trong ${n} câu trả lời, mục tiêu ${aim}%.`,
+      noHeld: aim => `Chưa câu trả lời nào kết thúc dưới khoảng của dự báo; mục tiêu ${aim}%.`,
+      unseen: (percent, n, miss) => `Trên câu trả lời chưa thấy: trúng ${percent}% trong ${n}, lệch điển hình của điểm giữa ${miss}.`,
+      weights: list => `Các ý kiến, theo độ đúng gần đây: ${list}`,
+      moments: (n, weight) => `Thời gian còn lại trong lúc trả lời: từ dòng thời gian của ${n} câu trả lời, trọng số ${weight}%.`,
+      noMoments: (have, need) => `Thời gian còn lại trong lúc trả lời: chưa có, cần ${need} câu trả lời có dòng thời gian (hiện ${have}).`,
+      replay: 'Phát lại trên các câu trả lời của máy này, chưa thấy (trúng lúc đầu / ¼ / ½ / ¾, độ rộng, độ lệch, điểm; thấp hơn là tốt hơn):',
+      row: (name, held, byPoint, width, miss, score) => `- ${name}: trúng ${held}% (${byPoint}), rộng ${width}, lệch ${miss}, điểm ${score}`,
+      forecast: 'dự báo',
+      records: 'bách phân vị',
+      expert: { regression: 'hồi quy', neighbours: 'câu trả lời tương tự', records: 'bách phân vị', haiku: 'Haiku' },
+    },
     kinds: { question: 'câu hỏi', fix: 'sửa nhỏ', build: 'xây dựng', review: 'review', research: 'tìm hiểu', test: 'kiểm thử', pipeline: 'pipeline', other: 'khác' },
   },
 }

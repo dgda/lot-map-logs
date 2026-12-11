@@ -1,6 +1,6 @@
 {
   "name": "lot-map-logs",
-  "version": "0.15.0-logs.6",
+  "version": "0.16.0-logs.1",
   "description": "A fork of lot-map: the live map beside the chat, with progress for every call, a scrolling work log and a card of what each call carried",
   "author": {
     "name": "dgda, from lot-map by Aleksei Volodin",
@@ -152,6 +152,18 @@
       "title": "Pipelines",
       "default": [],
       "description": "Commands you run as pipelines, as the answer progress pane names them (make release, npm run deploy), so an answer that runs one is estimated from that command's past runs, stage by stage. Skills and workflows count as pipelines without being listed."
+    },
+    "todoFirst": {
+      "type": "boolean",
+      "title": "Ask Claude to write its todo list first",
+      "default": false,
+      "description": "Adds one line to Claude's system prompt, in every session: for work of several steps, write the todo list before starting and keep it up to date. The todo list is what the answer progress pane estimates best from. It changes how Claude works a little and adds some tokens to each request, so it is off unless you turn it on."
+    },
+    "todoEstimate": {
+      "type": "boolean",
+      "title": "Haiku reads the todo list",
+      "default": false,
+      "description": "When an answer's todo list first appears, sends its titles to Haiku once, through your own session, for the minutes it says are left: one more opinion in the estimate. The titles are not kept. Off unless you turn it on."
     },
     "contextWindow": {
       "type": "string",

@@ -2,9 +2,13 @@
 ./register.tsx hooks: classic.PreToolUse
 ./register.tsx hooks: classic.SessionStart
 ./register.tsx hooks: classic.UserPromptSubmit
+./register.tsx hooks: command.run{command=lot-map-export}
+./register.tsx hooks: command.run{command=lot-map-import}
 ./register.tsx hooks: command.run{command=lot-map-log}
 ./register.tsx hooks: command.run{command=lot-map-progress}
+./register.tsx hooks: command.run{command=lot-map-stats}
 ./register.tsx hooks: command.run{command=lot-map}
+./register.tsx hooks: prompt.compose
 ./register.tsx hooks: prompt.submit
 ./register.tsx hooks: session.attach
 ./register.tsx hooks: session.compact
@@ -24,6 +28,8 @@
 ./register.tsx calls: $.clock.now
 ./register.tsx calls: $.command.register
 ./register.tsx calls: $.env.get
+./register.tsx calls: $.fs.read
+./register.tsx calls: $.fs.write
 ./register.tsx calls: $.mcp.call
 ./register.tsx calls: $.model.complete
 ./register.tsx calls: $.session.info
@@ -63,8 +69,11 @@
 ./progress.ts arguments: $.store.set(not written out)
 ./register.tsx arguments: $.clock.every(not written out)
 ./register.tsx arguments: $.command.register{name='lot-map', description}
+./register.tsx arguments: $.command.register{name='lot-map-export', description}
+./register.tsx arguments: $.command.register{name='lot-map-import', description}
 ./register.tsx arguments: $.command.register{name='lot-map-log', description}
 ./register.tsx arguments: $.command.register{name='lot-map-progress', description}
+./register.tsx arguments: $.command.register{name='lot-map-stats', description}
 ./register.tsx arguments: $.mcp.call('terminal')
 ./register.tsx arguments: $.store.get('mapZoom')
 ./register.tsx arguments: $.store.get('paneMin')
@@ -73,6 +82,8 @@
 ./register.tsx arguments: $.ui.invalidate('ui.render')
 ./register.tsx arguments: $.ui.open(not written out)
 ./register.tsx arguments: $.ui.open{..., focus}
+./sync.ts arguments: $.fs.read('lot-map-history.json')
+./sync.ts arguments: $.fs.write('lot-map-history.json')
 ./terminal.tsx arguments: $.clock.after(not written out)
 ./terminal.tsx arguments: $.env.get('COLORFGBG')
 ./terminal.tsx arguments: $.env.get('LC_TERMINAL')

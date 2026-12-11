@@ -2,6 +2,19 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.16.0-logs.1 (2026-12-11)
+
+- The answer progress estimate is a forecast, from 20 answers on, checked on answers it had not seen. Four opinions in log time, weighted by how right each has been lately: a robust, regularised regression on the kinds, project, pipeline, model, effort, the message's length and Haiku's reading of its size; the past answers most like it; the records' percentiles; and Haiku's guess of minutes, recalibrated. Its range is calibrated to hold 80 % of answers, from their errors on unseen answers, starting wide while there are few, its level moving when recent answers fall outside it. The time left is what answers like it still had to go at this point, so one past its usual time has more left, not none. Once 20 answers carry timelines, a model of moments, trained on points inside past answers, reads how far this one is by its steps, their pace and its todos.
+- On a replay of 360 answers of a realistic shape, unseen: ranges held 80 % against the percentiles' 43 %, the interval score halved (2.23 against 4.55), the middle missed by ×1.64 against ×2.26, and the end it expects tightened from ×1.56 at the start to ×1.25 at three quarters. The same replay is a test: a change that scores worse fails it. On this machine's own 53 answers, most from before these fields, it beats the percentiles on every measure, but its ranges hold about half; they need answers with the new fields to calibrate.
+- Haiku reads each message's size beside its kinds: scope, files, tests, research, deliverables and a guess of minutes, given numbers and labels of what answers here took before. Its instruction now says a message asking one thing is one part however many sentences it takes.
+- Records keep the model, the effort, the message's length as a number, Haiku's reading of its size, and the answer's timeline; 2,000 are kept instead of 500. An interrupted answer is kept, marked, as at least as long as it ran, and never judged.
+- Every session on the machine shares one history safely: an answer is saved merged with what other sessions saved meanwhile, by a versioned write, and a new message reads theirs in. Before, two sessions running at once could each write over the other's answers.
+- The range drawn eases toward a new one over a few seconds, and the bar's fill never goes back.
+- Accuracy says `80% ranges held 78% of 41` once the forecast speaks.
+- `/lot-map-stats`: what the forecast learned from, how its ranges held, its opinions' weights, and a replay on this machine's answers against the percentiles.
+- `/lot-map-export` and `/lot-map-import`: the history to and from another machine, by `lot-map-history.json` in the session's folder, only when run.
+- `todoFirst`, off by default: one line in Claude's system prompt asking for the todo list before work of several steps. `todoEstimate`, off by default: a todo list's titles go to Haiku once, for the minutes left.
+
 ## 0.15.0-logs.6 (2026-12-09)
 
 - Background tasks have their own place under the answer progress head, up to three and `+N more in background`, that newer calls never push out. A long one, a minute or more, has a bar like the answer's: time left against its usual time, `usual 28–34 min in solo`, a line and amber past it, `done in` or `failed after` in red for a few seconds after. A first run says it is learning; a server or a watcher says it keeps running, with no time left. A background subagent has one bar with its step, and its own steps leave the call bars. A task stopped by hand leaves at once.
