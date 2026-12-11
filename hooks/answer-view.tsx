@@ -350,15 +350,20 @@ function repliedLines(ended: Ended, work: NonNullable<Money['pendingWork']>, t: 
   const key = `${work.startedAt}|${ended.tookMs}`
   const prev = repliedPace?.key === key ? repliedPace.pace : undefined
   const next = paced(prev, since, hi)
-  const pace = next.replied !== undefined ? next : { ...next, replied: placed(prev, next, repliedAt, hi) }
+  const placedReply = next.replied !== undefined ? next : { ...next, replied: placed(prev, next, repliedAt, hi) }
+  // Every task past the low end of its usual time: the bracket starts where the last of them passed it, under the
+  // fill, so the fill is seen inside the range it should end in.
+  const isWithin = lo === 0
+  const crossed = since - Math.min(...work.tasks.map(x => x.elapsedMs - (x.loMs ?? (x.expectedMs as number))))
+  const pace = !isWithin ? { ...placedReply, low: undefined } : placedReply.low !== undefined ? placedReply : { ...placedReply, low: [crossed, placed(prev, next, crossed, hi)] as [number, number] }
   repliedPace = { key, pace }
   const done = pace.done
   const end = clockTimeOf(work.startedAt + since + left)
   return {
     status,
-    elapsed: `${elapsed} · ${t.answer.endsAround(end)}`,
+    elapsed: `${elapsed} · ${isWithin ? t.answer.within : t.answer.endsAround(end)}`,
     basis: `${which} · ${t.answer.leftOne(spanOf(left))}`,
-    bar: { done, from: done + ((1 - done) * lo) / hi, to: 1, tone: 'run', repliedAt: pace.replied ?? 0 },
+    bar: { done, from: pace.low !== undefined ? Math.min(done, pace.low[1]) : done + ((1 - done) * lo) / hi, to: 1, tone: 'run', repliedAt: pace.replied ?? 0 },
   }
 }
 
@@ -449,6 +454,7 @@ function linesOf(run: Run | undefined, ended: Ended | undefined, est: Estimate |
   // when the answer should end, low to high. A narrow bracket is a sure estimate. The fill is paced (see `paced`), so
   // it keeps moving as the estimate changes and never goes back. Past the high end of the first estimate a line marks
   // where it ended and the fill past it is striped; past the usual time with nothing left to go on, the bracket is gone.
+  const estimateLow = run.est?.[0]
   const estimateEnd = run.est?.[1]
   const isOver = estimateEnd !== undefined && est.activeMs > estimateEnd
   const isPaced = (est.state === 'estimate' || est.state === 'atLeast' || est.state === 'waiting') && hi > 0
@@ -458,22 +464,30 @@ function linesOf(run: Run | undefined, ended: Ended | undefined, est: Estimate |
     const next = paced(prev, est.activeMs, hi)
     // Where the first estimate ended, placed once, when the fill first passed it; a new first estimate places it anew.
     const over: [number, number] | undefined = !isOver ? undefined : next.over?.[0] === estimateEnd ? next.over : [estimateEnd, placed(prev, next, estimateEnd, hi)]
-    pace = { done: next.done, at: next.at, ...(over !== undefined ? { over } : {}) }
+    // And where its low end fell, once the fill passed that.
+    const low: [number, number] | undefined = estimateLow === undefined || est.activeMs < estimateLow ? undefined : next.low?.[0] === estimateLow ? next.low : [estimateLow, placed(prev, next, estimateLow, hi)]
+    pace = { done: next.done, at: next.at, ...(over !== undefined ? { over } : {}), ...(low !== undefined ? { low } : {}) }
     run.pace = pace
   }
+  // Within the estimate: past the first estimate's low end, short of its high end, and the forecast's own low end still
+  // inside it. One that grew past it, a long task started, is not within, whatever the clock passed: the bracket stays
+  // ahead of the fill and the head says how long is left.
+  const isWithin = pace?.low !== undefined && est.state === 'estimate' && !isOver && estimateEnd !== undefined && est.activeMs + lo <= estimateEnd
   const estimatedAt = est.state === 'long' ? (isOver && est.activeMs > 0 ? { estimatedAt: estimateEnd / est.activeMs } : {}) : pace?.over !== undefined ? { estimatedAt: pace.over[1] } : {}
   const filled = pace?.done ?? 0
   const bar =
     est.state === 'long'
       ? { done: 1, from: 1, to: 1, tone: 'long' as const, ...estimatedAt }
       : pace !== undefined
-        ? { done: filled, from: filled + ((1 - filled) * Math.min(lo, hi)) / hi, to: 1, tone: est.state === 'waiting' ? ('wait' as const) : ('run' as const), ...estimatedAt }
+        ? { done: filled, from: isWithin && pace.low !== undefined ? Math.min(filled, pace.low[1]) : filled + ((1 - filled) * Math.min(lo, hi)) / hi, to: 1, tone: est.state === 'waiting' ? ('wait' as const) : ('run' as const), ...estimatedAt }
         : { done: 0, from: 0, to: 0, tone: est.state === 'waiting' ? ('wait' as const) : ('none' as const) }
   const elapsed = t.answer.elapsed(clockOf(est.elapsedMs))
   // When it should be done, on the clock, as Maps says when you arrive: from the middle of what is left.
   const mid = est.midMs ?? (est.loMs !== undefined && est.hiMs !== undefined ? Math.sqrt(Math.max(1, est.loMs) * Math.max(1, est.hiMs)) : undefined)
-  const around = est.state === 'estimate' && mid !== undefined && !isOver ? ` · ${t.answer.endsAround(clockTimeOf(run.startedAt + est.elapsedMs + mid))}` : ''
-  return { status, elapsed: isOver ? `${elapsed} · ${t.answer.over(spanOf(est.activeMs - estimateEnd))}` : `${elapsed}${around}`, basis, accuracy, cost, limit, isLimitHigh, bar }
+  const around = isWithin ? ` · ${t.answer.within}` : est.state === 'estimate' && mid !== undefined && !isOver ? ` · ${t.answer.endsAround(clockTimeOf(run.startedAt + est.elapsedMs + mid))}` : ''
+  // Within the estimate with only seconds to its least: it may end any moment, and the most it may still take.
+  const said = isWithin && lo < 5_000 ? t.answer.anyMoment(spanOf(hi)) : status
+  return { status: said, elapsed: isOver ? `${elapsed} · ${t.answer.over(spanOf(est.activeMs - estimateEnd))}` : `${elapsed}${around}`, basis, accuracy, cost, limit, isLimitHigh, bar }
 }
 
 const AW = 400

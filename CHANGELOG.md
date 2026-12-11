@@ -2,6 +2,10 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.17.0-logs.5 (2026-12-11)
+
+- Past the low end of the first estimate, the bar shows the answer is within it: the bracket starts where the fill passed that low end, under the fill, and the head says `0:34 elapsed · within the estimate`, or `Any moment now · up to 20 s` with only seconds to the least it may take. Shown by shape and words, not a new color, which is kept for running over, done, failed and waiting. An estimate that grew past the first one is not within it. The bar after Claude replies does the same once every task it waits on is past the low end of its usual time.
+
 ## 0.17.0-logs.4 (2026-12-11)
 
 - The answer's bar no longer stands still when the estimate grows. Its fill used to be time over (time + what is left), so forty seconds left becoming three minutes froze it for minutes, held from going back. Now the fill keeps what it showed and spends the rest of the bar over the time left now: it slows when the estimate grows, catches up when it shrinks, fills at an even pace when the estimate is right, and never goes back. The same goes for the bar after Claude replies while its tasks run. Where it can only creep, near its end or past the first estimate, a sheen keeps moving over it, stilled by Reduce Motion.

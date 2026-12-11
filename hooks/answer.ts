@@ -834,9 +834,9 @@ export function recordOf(run: Run, now: number, usdNow?: number, isInterrupted =
 /** How an answer ended, for the pane until the next message: its time and cost, and the first estimate beside them. */
 /**
  * A progress bar's fill, as last drawn: how full, at what time on its own clock, and where on it the first estimate
- * ended once it is past (that estimate's end, and the fill there).
+ * ended once it is past (that estimate's end, and the fill there), and where its low end fell once it is past that.
  */
-export type Pace = { done: number; at: number; over?: [number, number]; replied?: number }
+export type Pace = { done: number; at: number; over?: [number, number]; low?: [number, number]; replied?: number }
 
 export type Ended = { tookMs: number; activeMs: number; est?: [number, number]; isHit?: boolean; usd?: number; split?: Split }
 

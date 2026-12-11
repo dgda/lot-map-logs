@@ -574,7 +574,7 @@ test('past the first estimate the bar marks where it ended with a line, and the 
   // Inside the estimate: no line, nothing amber.
   const inside = answerLines(run, undefined, { state: 'estimate', activeMs: 90_000, elapsedMs: 90_000, loMs: 10_000, hiMs: 30_000, basis: 'todos' }, learn([]), t)
   expect(inside.bar.estimatedAt).toBeUndefined()
-  expect(inside.elapsed).toMatch(/^1:30 elapsed · done around /)
+  expect(inside.elapsed).toBe('1:30 elapsed · within the estimate')
   // Past the estimate it is striped as well as amber, so it reads without its color.
   expect(svg).toContain('patternTransform="rotate(45)"')
   // Done, longer than estimated: green to the line, the time past it still striped, in a muted amber: one meaning, over.

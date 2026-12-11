@@ -125,6 +125,10 @@ export type Strings = {
     inTerminal: string
     /** When the answer should be done, on the clock. */
     endsAround: (time: string) => string
+    /** Past the low end of the estimate, short of its high end. */
+    within: string
+    /** Past the low end, with only seconds to the least it may still take: `any moment now · up to 30 s`. */
+    anyMoment: (d: string) => string
     /** Where an answer's time went: its parts' names. */
     splitModel: string
     splitTools: string
@@ -291,6 +295,8 @@ const en: Strings = {
     moreBackground: n => `+${n} more in background`,
     inTerminal: 'in the Terminal panel',
     endsAround: time => `done around ${time}`,
+    within: 'within the estimate',
+    anyMoment: d => `any moment now · up to ${d}`,
     splitModel: 'Model',
     splitTools: 'Tools',
     splitAgents: 'Subagents',
@@ -451,6 +457,8 @@ const ru: Strings = {
     moreBackground: n => `ещё ${n} в фоне`,
     inTerminal: 'в панели терминала',
     endsAround: time => `готово к ${time}`,
+    within: 'в пределах оценки',
+    anyMoment: d => `вот-вот · до ${d}`,
     splitModel: 'Модель',
     splitTools: 'Инструменты',
     splitAgents: 'Субагенты',
@@ -611,6 +619,8 @@ const es: Strings = {
     moreBackground: n => `+${n} más en segundo plano`,
     inTerminal: 'en el panel Terminal',
     endsAround: time => `listo hacia las ${time}`,
+    within: 'dentro de lo estimado',
+    anyMoment: d => `en cualquier momento · hasta ${d}`,
     splitModel: 'Modelo',
     splitTools: 'Herramientas',
     splitAgents: 'Subagentes',
@@ -771,6 +781,8 @@ const fr: Strings = {
     moreBackground: n => `+${n} autres en arrière-plan`,
     inTerminal: 'dans le panneau Terminal',
     endsAround: time => `fini vers ${time}`,
+    within: 'dans l’estimation',
+    anyMoment: d => `d’un instant à l’autre · jusqu’à ${d}`,
     splitModel: 'Modèle',
     splitTools: 'Outils',
     splitAgents: 'Sous-agents',
@@ -931,6 +943,8 @@ const de: Strings = {
     moreBackground: n => `+${n} weitere im Hintergrund`,
     inTerminal: 'im Terminal-Bereich',
     endsAround: time => `fertig gegen ${time}`,
+    within: 'innerhalb der Schätzung',
+    anyMoment: d => `jeden Moment · bis zu ${d}`,
     splitModel: 'Modell',
     splitTools: 'Werkzeuge',
     splitAgents: 'Subagenten',
@@ -1091,6 +1105,8 @@ const it: Strings = {
     moreBackground: n => `+${n} altri in background`,
     inTerminal: 'nel pannello Terminale',
     endsAround: time => `pronto verso le ${time}`,
+    within: 'entro la stima',
+    anyMoment: d => `da un momento all’altro · fino a ${d}`,
     splitModel: 'Modello',
     splitTools: 'Strumenti',
     splitAgents: 'Subagenti',
@@ -1252,6 +1268,8 @@ const pt: Strings = {
     moreBackground: n => `+${n} mais em segundo plano`,
     inTerminal: 'no painel Terminal',
     endsAround: time => `pronto por volta das ${time}`,
+    within: 'dentro da estimativa',
+    anyMoment: d => `a qualquer momento · até ${d}`,
     splitModel: 'Modelo',
     splitTools: 'Ferramentas',
     splitAgents: 'Subagentes',
@@ -1416,6 +1434,8 @@ const vi: Strings = {
     moreBackground: n => `+${n} việc khác chạy nền`,
     inTerminal: 'trong bảng Terminal',
     endsAround: time => `xong khoảng ${time}`,
+    within: 'trong ước tính',
+    anyMoment: d => `sắp xong · tối đa ${d}`,
     splitModel: 'Mô hình',
     splitTools: 'Công cụ',
     splitAgents: 'Tác tử phụ',

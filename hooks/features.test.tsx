@@ -408,3 +408,50 @@ test('replied while a task runs that slows: the bar after the reply keeps moving
   expect(b.repliedAt).toBe(a.repliedAt)
   expect(b.repliedAt).toBeLessThan(b.done)
 })
+
+// ---- within the estimate: past its low end, short of its high end ---------------------------------
+
+test('past the first estimate\'s low end the bracket starts under the fill, where it passed it, and the head says so', () => {
+  const run = newRun(0, '/work/solo')
+  run.kindsFrom = 'haiku'
+  run.kinds = ['fix']
+  run.est = [30_000, 60_000]
+  const at = (s: number, lo: number, hi: number) => answerLines(run, undefined, { state: 'estimate', activeMs: s * 1000, elapsedMs: s * 1000, loMs: lo * 1000, hiMs: hi * 1000, basis: 'kind' }, learn([]), t)
+  const before = at(20, 10, 40)
+  expect(before.bar.from).toBeGreaterThan(before.bar.done)
+  expect(before.elapsed).toMatch(/done around/)
+  at(28, 3, 32)
+  const inside = at(34, 8, 26)
+  const low = inside.bar.from
+  // The bracket's low end is behind the fill now, between the drawings either side of 30 s, and stays there.
+  expect(low).toBeLessThan(inside.bar.done)
+  expect(inside.elapsed).toBe('0:34 elapsed · within the estimate')
+  expect(inside.status).toBe('About 8–25 s left')
+  const near = at(40, 2, 18)
+  expect(near.bar.from).toBe(low)
+  expect(near.status).toBe('Any moment now · up to 20 s')
+  // Past its high end: over, the bracket ahead again.
+  const over = at(62, 2, 10)
+  expect(over.elapsed).toBe('1:02 elapsed · 2 s past the estimate')
+  expect(over.bar.from).toBeGreaterThan(over.bar.done)
+})
+
+test('an estimate that grew past the first one is not within it, whatever the clock passed', () => {
+  const run = newRun(0, '/work/solo')
+  run.kindsFrom = 'haiku'
+  run.kinds = ['test']
+  run.est = [30_000, 60_000]
+  const lines = answerLines(run, undefined, { state: 'estimate', activeMs: 40_000, elapsedMs: 40_000, loMs: 1_500_000, hiMs: 1_900_000, basis: 'kind' }, learn([]), t)
+  expect(lines.elapsed).toMatch(/done around/)
+  expect(lines.bar.from).toBeGreaterThan(lines.bar.done)
+  expect(lines.status).toBe('About 25–32 min left')
+})
+
+test('replied, with its task past the low end of its usual time: the bracket starts under the fill', () => {
+  const tasks = (elapsedMs: number) => [{ label: 'Build', elapsedMs, expectedMs: 300_000, loMs: 240_000, hiMs: 360_000 }]
+  const early = answerLines(undefined, { tookMs: 41_000, activeMs: 41_000 }, undefined, learn([]), t, work(tasks(200_000), 240_000)).bar
+  expect(early.from).toBeGreaterThan(early.done)
+  const later = answerLines(undefined, { tookMs: 41_000, activeMs: 41_000 }, undefined, learn([]), t, work(tasks(260_000), 300_000))
+  expect(later.bar.from).toBeLessThan(later.bar.done)
+  expect(later.elapsed).toBe('5:00 elapsed · within the estimate')
+})
