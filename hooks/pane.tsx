@@ -11,7 +11,7 @@ import { detailOf } from './details'
 import { footLead, footSilk, progressFor, ribbonAlt, rowRibbon } from './silk'
 import type { Progress } from './silk'
 import { drawTerminalMap } from './terminal'
-import { ANSWER_PANE, ANSWER_ROWS, drawAnswerHead } from './answer-view'
+import { ANSWER_PANE, ANSWER_ROWS, drawAnswerHead, drawPastPane } from './answer-view'
 import { usdText } from './spend'
 import type { TerminalMap } from './terminal'
 
@@ -55,7 +55,7 @@ export const LOG_PANE = 'lot-map-log'
 export const DETAIL_PANE = 'lot-map-detail'
 
 /** Which pane is drawn: the map with its short list and its foot, the whole log, a pressed row's card, or the answer's progress. */
-export type PaneMode = 'map' | 'log' | 'detail' | 'answer'
+export type PaneMode = 'map' | 'log' | 'detail' | 'answer' | 'past'
 
 /** The row whose card the card's pane shows. Lost at a reload, as the details themselves are. */
 export const detailCard = { shown: undefined as string | undefined }
@@ -271,9 +271,11 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
     const all = foldRows(state.entries, state.entries.length, setup.subagentNames, false)
     return <Box flexDirection="column">{all.length > 0 ? all.map(drawRow) : [<Text dimColor>{t.nothingYet}</Text>]}</Box>
   }
+  // The past estimates, all of them, in a pane that scrolls them.
+  if (mode === 'past') return drawPastPane($, e, setup)
   // The answer progress pane: how long the answer running now will take, over the newest rows.
   if (mode === 'answer') {
-    const head = await drawAnswerHead($, e, setup, state.entries, now, column, state.pastOpen === true)
+    const head = await drawAnswerHead($, e, setup, state.entries, now, column)
     const newest = kept.slice(0, ANSWER_ROWS).map(drawRow)
     return (
       <Box flexDirection="column">

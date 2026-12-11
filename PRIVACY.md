@@ -51,6 +51,7 @@ To remove what it keeps, uninstall the plugin.
 - With `terminalView` set to `braille`, it draws the map as cells of text, from the same rows. The cells hold the stations' names and counts, the name in the centre, the model's name and the context percentage, and no label of any row.
 - It calls one tool of another server, and only while a command Claude typed into the Terminal panel runs: the panel's `list_terminal_tabs`, every three seconds, to see when that tab is done. It reads a tab's id and whether it is busy, never its output.
 - With `answerPane` on, it opens a fourth pane, the answer progress, at a session's start.
+- With `answerPane` on, `Show All` under Past estimates opens a fifth pane, the past estimates, drawn from the same answer records; it shows nothing those records do not hold.
 - With `rowDetails` on, a row pressed opens its card in a third pane of the mod's, which Escape closes; the mod hears when that pane closes, and nothing else of it. It hears no key.
 - It changes no tool call, result or context, and no prompt but for the one line `todoFirst` adds. It sees what your settings hooks decide about a call, hands that decision on as it was, and decides nothing about permissions itself.
 

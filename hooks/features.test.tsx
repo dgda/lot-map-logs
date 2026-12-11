@@ -30,7 +30,8 @@ function engine(on: On) {
   on('store.get', (_, e) => ({ value: kept.get(e.key) ?? null }))
   on('store.set', (_, e) => (kept.set(e.key, e.value), { value: undefined }))
   on('ui.invalidate', () => ({ value: undefined }))
-  on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  const opened: { id: string; title?: string }[] = []
+  on('ui.open', (_, x) => (opened.push(x as never), { value: { isPlaced: true } }) as never)
   on('ui.notify', (_, e) => (told.push(e as never), { value: { isSent: true, channel: 'test' } }) as never)
   on('ui.cancelNotify', (_, e) => (cancelled.push((e as unknown as { key: string }).key), { value: { isSent: true } }) as never)
   on('session.info', () => ({ value: { state: { status: state } } }) as never)
@@ -40,7 +41,7 @@ function engine(on: On) {
   on('tool.call', (_, x) => ({ result: (x as unknown as { run_in_background?: boolean }).run_in_background === true ? { backgroundTaskId: 'bg1' } : {} }) as never)
   on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
   on('turn.complete', () => ({ text: '' }))
-  return { at: (ms: number) => (now = ms), kept, told, cancelled, waiting: (s: string) => (state = s) }
+  return { at: (ms: number) => (now = ms), kept, told, cancelled, opened, waiting: (s: string) => (state = s) }
 }
 
 // ---- 1. when it should be done, on the clock ---------------------------------------------------
@@ -492,7 +493,7 @@ test('a subagent the answer waits on gets a card like a background task\'s once 
   expect(slow.basis).toBe('subagent · usual 2–3 min in solo')
 })
 
-test('at rest the pane lists the newest five past estimates, and Show More the rest', async ($, on) => {
+test('at rest the pane lists the newest five past estimates, and Show All opens every one in a pane of its own', async ($, on) => {
   const e = engine(on)
   const history: AnswerRecord[] = Array.from({ length: 7 }, (_, i) => ({ at: 1_765_000_000_000 + i * 60_000, kinds: ['fix'], project: '09a6272b', ms: 40_000 + i * 5_000, waitedMs: 0, steps: 1, todos: 0, subagents: 0, est: [30_000, 60_000] as [number, number] }))
   e.kept.set('answerHistory', history)
@@ -502,8 +503,13 @@ test('at rest the pane lists the newest five past estimates, and Show More the r
   expect(await ui.find({ type: 'Text', text: /^5 of 7 within the estimate · 2 over$/ })).toBeDefined()
   expect(await ui.find({ key: `answer-past-${history[6]!.at}` } as never)).toBeDefined()
   expect(await ui.find({ key: `answer-past-${history[1]!.at}` } as never)).toBeUndefined()
-  await ui.press({ key: 'answer-past-more' })
-  expect(await ui.find({ key: `answer-past-${history[0]!.at}` } as never)).toBeDefined()
-  expect(await ui.find({ type: 'Button', label: 'Show Less' } as never)).toBeDefined()
+  // The answer pane keeps its height: the whole list opens in its own pane, which scrolls it.
+  await ui.press({ key: 'answer-past-all' })
+  expect(e.opened.some(x => x.id === 'lot-map-past' && x.title === 'Past estimates')).toBe(true)
+  expect(await ui.find({ key: `answer-past-${history[1]!.at}` } as never)).toBeUndefined()
   await ui.unmount()
+  const past = await $.ui.mount({ ...PANE, requestId: 'lot-map-past', props: { ...PANE.props, title: 'Past estimates' }, surface: 'desktop' } as never)
+  expect(await past.find({ key: `answer-past-${history[0]!.at}` } as never)).toBeDefined()
+  expect(await past.find({ key: 'answer-past-all' } as never)).toBeUndefined()
+  await past.unmount()
 })

@@ -9,7 +9,7 @@ import { COVERAGE } from './forecast'
 import { activeOf } from './answer'
 import type { AnswerRecord, Ended, Estimate, Kind, Learned, Pace, Run, Running, Split } from './answer'
 import type { Setup } from './map'
-import { change, quietly } from './board'
+import { quietly } from './board'
 import { MOST, barOf, clockOf, progressText } from './progress'
 import { contrastOf, glideOf, idOf, inkOf, progressFor, ribbonAlt, rowRibbon, rulesOf, stripesOf } from './silk'
 import { limitsNow, usdNow, usdText } from './spend'
@@ -566,7 +566,7 @@ export function answerBar(bar: AnswerLines['bar'], setup: Pick<Setup, 'theme' | 
 }
 
 /** The pane's head, above the rows. */
-export async function drawAnswerHead($: EngineInterface, e: PaneInput, setup: Setup, entries: readonly Entry[], now: number, column: number, isPastOpen = false): Promise<RenderElement[]> {
+export async function drawAnswerHead($: EngineInterface, e: PaneInput, setup: Setup, entries: readonly Entry[], now: number, column: number): Promise<RenderElement[]> {
   // The pane is on screen: what the line above the prompt goes by, so the same progress is not shown twice.
   live.paneSeenAt = now
   live.isPaneClosed = false
@@ -638,7 +638,7 @@ export async function drawAnswerHead($: EngineInterface, e: PaneInput, setup: Se
     const split = live.ended?.split
     if (split !== undefined) head.push(...drawSplit($, e, setup, split, t))
     head.push(...drawToday($, e, setup, todayOf(live.history, now), t))
-    head.push(...drawPast($, e, setup, pastOf(live.history), t, isPastOpen))
+    head.push(...drawPast($, e, setup, pastOf(live.history), t, true))
   }
   head.push(...drawWork($, e, setup, entries, now, column, (run ?? live.last)?.folder ?? live.cwd.split(/[\\/]/).filter(Boolean).pop() ?? ''))
   return head
@@ -781,18 +781,26 @@ function drawToday($: EngineInterface, e: PaneInput, setup: Setup, today: Today,
 
 // ---- past estimates ------------------------------------------------------------------------------
 
-/** How many past estimates show at first, and how many at most once shown whole. */
+/**
+ * How many past estimates the answer pane shows, and how many its summary counts; and how many their own pane lists.
+ * The whole list is a pane of its own, as the Work Log is, so the answer pane keeps its height: grown in place under
+ * a drawing redrawn each second, the desktop app took the pane back to its top as it was scrolled.
+ */
 export const PAST_SHOWN = 5
 export const PAST_KEPT = 20
+export const PAST_ALL = 50
+
+/** The past estimates' own pane. */
+export const PAST_PANE = 'lot-map-past'
 
 /** One past answer as the list shows it: when, what, how long it took against what was estimated, and its bar. */
 export type PastRow = { at: number; kinds: string; activeMs: number; lo: number; hi: number; verdict: 'early' | 'within' | 'over' }
 
 /** The newest answers that had an estimate and ran to their end, newest first, each against that estimate. */
-export function pastOf(history: readonly AnswerRecord[]): PastRow[] {
+export function pastOf(history: readonly AnswerRecord[], most = PAST_KEPT): PastRow[] {
   return history
     .filter(r => r.est !== undefined && r.cens !== true)
-    .slice(-PAST_KEPT)
+    .slice(-most)
     .reverse()
     .map(r => {
       const [lo, hi] = r.est as [number, number]
@@ -824,14 +832,15 @@ export function pastSummary(rows: readonly PastRow[], t: Strings): string {
 }
 
 /**
- * At rest, below Today: the newest answers' estimates against how long they took, so how right the estimates are is
- * seen answer by answer, not only as a figure. The newest few, and a button for the rest.
+ * The newest answers' estimates against how long they took, so how right the estimates are is seen answer by answer,
+ * not only as a figure. In the answer pane at rest, below Today, the newest few and a button that opens them all in
+ * their own pane; in that pane, every one.
  */
-function drawPast($: EngineInterface, e: PaneInput, setup: Setup, rows: readonly PastRow[], t: Strings, isOpen: boolean): RenderElement[] {
+function drawPast($: EngineInterface, e: PaneInput, setup: Setup, rows: readonly PastRow[], t: Strings, isShort: boolean): RenderElement[] {
   if (rows.length === 0) return []
   const { Box, Text, Button } = $.ui.resolve(e)
   const { Svg } = e.surface === 'terminal' ? { Svg: undefined } : $.ui.resolve(e)
-  const shown = isOpen ? rows : rows.slice(0, PAST_SHOWN)
+  const shown = isShort ? rows.slice(0, PAST_SHOWN) : rows
   const out: RenderElement[] = [
     <Text key="answer-past-title" weight="semibold" size="caption" wrap="truncate-end">
       {t.answer.pastTitle}
@@ -864,14 +873,31 @@ function drawPast($: EngineInterface, e: PaneInput, setup: Setup, rows: readonly
       </Box>,
     )
   })
-  if (rows.length > PAST_SHOWN) {
-    out.push(<Button key="answer-past-more" plain dimColor label={isOpen ? t.answer.pastLess : t.answer.pastMore} onPress={() => void quietly(() => change($, b => ({ ...b, pastOpen: !isOpen })))} />)
+  if (isShort && rows.length > PAST_SHOWN) {
+    out.push(
+      <Box key="answer-past-controls" flexDirection="row" justifyContent="flex-end">
+        <Button key="answer-past-all" plain label={t.answer.pastAll} onPress={() => void quietly(() => openPast($, t))} />
+      </Box>,
+    )
   }
   return [
     <Box key="answer-past" flexDirection="column" marginTop={1}>
       {out}
     </Box>,
   ]
+}
+
+/** Opens the past estimates' own pane, or brings it forward. */
+export async function openPast($: EngineInterface, t: Strings): Promise<void> {
+  await $.ui.open({ id: PAST_PANE, title: t.answer.pastTitle, focus: true })
+}
+
+/** The past estimates' own pane: every one of the newest fifty, the pane's own scrolling the list's. */
+export function drawPastPane($: EngineInterface, e: PaneInput, setup: Setup): RenderElement {
+  const { Box, Text } = $.ui.resolve(e)
+  const rows = pastOf(live.history, PAST_ALL)
+  const drawn = drawPast($, e, setup, rows, setup.t, false)
+  return <Box flexDirection="column">{drawn.length > 0 ? drawn : [<Text dimColor>{setup.t.nothingYet}</Text>]}</Box>
 }
 
 /** Twenty-four bars, one per hour of today, as tall as the work that ended in it; the hour now outlined; 0, 6, 12 and 18 marked. */

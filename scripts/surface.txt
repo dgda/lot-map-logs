@@ -24,6 +24,7 @@
 ./register.tsx hooks: ui.render{component=Pane, requestId=?}
 ./register.tsx hooks: ui.render{component=Pane, requestId=?}
 ./register.tsx hooks: ui.render{component=Pane, requestId=?}
+./register.tsx hooks: ui.render{component=Pane, requestId=?}
 ./register.tsx hooks: ui.render{component=Pane, requestId=lot-map}
 ./register.tsx calls: $.clock.after
 ./register.tsx calls: $.clock.every
@@ -56,6 +57,7 @@
 ./register.tsx env reads: TERM_PROGRAM_VERSION
 ./register.tsx state writes: lot-map-logs.board
 ./register.tsx state reads: lot-map-logs.board
+./answer-view.tsx arguments: $.ui.open{id, title, focus}
 ./answer-view.tsx arguments: $.ui.resolve(not written out)
 ./answer.ts arguments: $.store.get(not written out)
 ./answer.ts arguments: $.store.set(not written out)

@@ -138,8 +138,8 @@ export type Strings = {
     pastEarly: (d: string) => string
     pastOver: (d: string) => string
     pastEstimated: (range: string) => string
-    pastMore: string
-    pastLess: string
+    /** Opens the past estimates in a pane of their own. */
+    pastAll: string
     /** Past the low end, with only seconds to the least it may still take: `any moment now · up to 30 s`. */
     anyMoment: (d: string) => string
     /** Where an answer's time went: its parts' names. */
@@ -318,8 +318,7 @@ const en: Strings = {
     pastEarly: d => `${d} early`,
     pastOver: d => `${d} over`,
     pastEstimated: r => `estimated ${r}`,
-    pastMore: 'Show More',
-    pastLess: 'Show Less',
+    pastAll: 'Show All',
     anyMoment: d => `any moment now · up to ${d}`,
     splitModel: 'Model',
     splitTools: 'Tools',
@@ -491,8 +490,7 @@ const ru: Strings = {
     pastEarly: d => `на ${d} раньше`,
     pastOver: d => `на ${d} дольше`,
     pastEstimated: r => `оценка ${r}`,
-    pastMore: 'Показать ещё',
-    pastLess: 'Свернуть',
+    pastAll: 'Показать все',
     anyMoment: d => `вот-вот · до ${d}`,
     splitModel: 'Модель',
     splitTools: 'Инструменты',
@@ -664,8 +662,7 @@ const es: Strings = {
     pastEarly: d => `${d} antes`,
     pastOver: d => `${d} más`,
     pastEstimated: r => `estimado ${r}`,
-    pastMore: 'Mostrar más',
-    pastLess: 'Mostrar menos',
+    pastAll: 'Mostrar todo',
     anyMoment: d => `en cualquier momento · hasta ${d}`,
     splitModel: 'Modelo',
     splitTools: 'Herramientas',
@@ -837,8 +834,7 @@ const fr: Strings = {
     pastEarly: d => `${d} d’avance`,
     pastOver: d => `${d} de plus`,
     pastEstimated: r => `estimé ${r}`,
-    pastMore: 'Afficher plus',
-    pastLess: 'Afficher moins',
+    pastAll: 'Tout afficher',
     anyMoment: d => `d’un instant à l’autre · jusqu’à ${d}`,
     splitModel: 'Modèle',
     splitTools: 'Outils',
@@ -1010,8 +1006,7 @@ const de: Strings = {
     pastEarly: d => `${d} früher`,
     pastOver: d => `${d} länger`,
     pastEstimated: r => `geschätzt ${r}`,
-    pastMore: 'Mehr anzeigen',
-    pastLess: 'Weniger anzeigen',
+    pastAll: 'Alle anzeigen',
     anyMoment: d => `jeden Moment · bis zu ${d}`,
     splitModel: 'Modell',
     splitTools: 'Werkzeuge',
@@ -1183,8 +1178,7 @@ const it: Strings = {
     pastEarly: d => `${d} prima`,
     pastOver: d => `${d} oltre`,
     pastEstimated: r => `stimato ${r}`,
-    pastMore: 'Mostra altro',
-    pastLess: 'Mostra meno',
+    pastAll: 'Mostra tutto',
     anyMoment: d => `da un momento all’altro · fino a ${d}`,
     splitModel: 'Modello',
     splitTools: 'Strumenti',
@@ -1357,8 +1351,7 @@ const pt: Strings = {
     pastEarly: d => `${d} antes`,
     pastOver: d => `${d} além`,
     pastEstimated: r => `estimado ${r}`,
-    pastMore: 'Mostrar mais',
-    pastLess: 'Mostrar menos',
+    pastAll: 'Mostrar tudo',
     anyMoment: d => `a qualquer momento · até ${d}`,
     splitModel: 'Modelo',
     splitTools: 'Ferramentas',
@@ -1534,8 +1527,7 @@ const vi: Strings = {
     pastEarly: d => `sớm ${d}`,
     pastOver: d => `quá ${d}`,
     pastEstimated: r => `ước tính ${r}`,
-    pastMore: 'Xem thêm',
-    pastLess: 'Thu gọn',
+    pastAll: 'Xem tất cả',
     anyMoment: d => `sắp xong · tối đa ${d}`,
     splitModel: 'Mô hình',
     splitTools: 'Công cụ',

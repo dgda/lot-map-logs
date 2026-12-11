@@ -17,7 +17,7 @@ import { activeNow, activeOf, endedOf, estimateOf, historyFor, isBehind, learnAl
 import { statsOf } from './backtest'
 import { SYNC_FILE, exportOf, importOf, mergeHistory, readSync, writeSync } from './sync'
 import type { Run, TodoStatus } from './answer'
-import { ANSWER_PANE, ENDED_SHOWN_MS, capitalized, drawAnswerBand, pendingOf, runningOf, splitOf } from './answer-view'
+import { ANSWER_PANE, ENDED_SHOWN_MS, PAST_PANE, capitalized, drawAnswerBand, pendingOf, runningOf, splitOf } from './answer-view'
 import { LIMIT_SPARED, commandOf, kindsByWords, readByHaiku, todoMinutesByHaiku } from './kinds'
 import { limitsNow, spendMeter, usdNow, usdText } from './spend'
 
@@ -733,6 +733,8 @@ export const register: Register = (on, options) => {
   }
   if (setup.answerPane) {
     on('ui.render', { component: 'Pane', requestId: ANSWER_PANE }, ($, e) => drawPane($, e, setup, above, 'answer'))
+    // Every past estimate, in a pane of their own opened from the answer pane, as the Work Log is.
+    on('ui.render', { component: 'Pane', requestId: PAST_PANE }, ($, e) => drawPane($, e, setup, above, 'past'))
     // With `answerBand`, a line above the prompt while an answer runs; none at rest, so the prompt stays as it was.
     if (setup.answerBand) {
       on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {

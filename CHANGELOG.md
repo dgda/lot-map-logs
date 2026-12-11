@@ -2,6 +2,10 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.17.0-logs.7 (2026-12-11)
+
+- Fixed: after `Show More` under Past estimates, scrolling the answer progress pane down took it back up. The list grew the pane in place, under a drawing redrawn each second. `Show All` now opens the newest fifty in a pane of their own, as the Work Log is, which scrolls them, and the answer pane keeps its height.
+
 ## 0.17.0-logs.6 (2026-12-11)
 
 - **Past estimates**: at rest, below Today, the newest five answers against what was estimated for them: the time each took in green, its estimate bracketed in grey under it, any time past it striped, and `within ✓`, `30 s early` or `6 min over` in words. A summary of the last twenty above them, and `Show More` for all twenty.
