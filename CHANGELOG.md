@@ -2,6 +2,12 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.17.0-logs.6 (2026-12-11)
+
+- **Past estimates**: at rest, below Today, the newest five answers against what was estimated for them: the time each took in green, its estimate bracketed in grey under it, any time past it striped, and `within ✓`, `30 s early` or `6 min over` in words. A summary of the last twenty above them, and `Show More` for all twenty.
+- Background tasks' cards are within their usual time like the answer is within its estimate: the bracket of their usual range stays under the fill once past its low end, and the card says `within the usual time`, then `any moment now · up to 30 s` past the middle. A task is `past usual` only past its longest usual run, not its middle: a 4–6 min suite at 5:10 is on time. The bar after Claude replies goes by the same rule.
+- A subagent the answer waits on that has run a minute, or usually takes one, gets a card like a background task's in place of its row.
+
 ## 0.17.0-logs.5 (2026-12-11)
 
 - Past the low end of the first estimate, the bar shows the answer is within it: the bracket starts where the fill passed that low end, under the fill, and the head says `0:34 elapsed · within the estimate`, or `Any moment now · up to 20 s` with only seconds to the least it may take. Shown by shape and words, not a new color, which is kept for running over, done, failed and waiting. An estimate that grew past the first one is not within it. The bar after Claude replies does the same once every task it waits on is past the low end of its usual time.

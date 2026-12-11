@@ -273,7 +273,7 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
   }
   // The answer progress pane: how long the answer running now will take, over the newest rows.
   if (mode === 'answer') {
-    const head = await drawAnswerHead($, e, setup, state.entries, now, column)
+    const head = await drawAnswerHead($, e, setup, state.entries, now, column, state.pastOpen === true)
     const newest = kept.slice(0, ANSWER_ROWS).map(drawRow)
     return (
       <Box flexDirection="column">

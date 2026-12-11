@@ -5,7 +5,7 @@ import type { On } from 'claude-code'
 import type { Entry } from '../types'
 import { live, newRun, projectOf } from './answer'
 import type { AnswerRecord } from './answer'
-import { PANE_IN_SIGHT_MS, answerBar, answerLines, clockTimeOf, isPaneInSight, pendingWorkOf, splitBar, splitOf, stillRunningOf, todayChart, todayOf, waitLimitOf } from './answer-view'
+import { PANE_IN_SIGHT_MS, agentCardsOf, answerBar, answerLines, pastBar, taskLines, pastLines, pastOf, pastSummary, clockTimeOf, isPaneInSight, pendingWorkOf, splitBar, splitOf, stillRunningOf, todayChart, todayOf, waitLimitOf } from './answer-view'
 import { learn } from './answer'
 import { setupFrom } from './setup'
 import { noteWaiting } from './register'
@@ -454,4 +454,56 @@ test('replied, with its task past the low end of its usual time: the bracket sta
   const later = answerLines(undefined, { tookMs: 41_000, activeMs: 41_000 }, undefined, learn([]), t, work(tasks(260_000), 300_000))
   expect(later.bar.from).toBeLessThan(later.bar.done)
   expect(later.elapsed).toBe('5:00 elapsed · within the estimate')
+})
+
+// ---- past estimates ---------------------------------------------------------------------------------
+
+test('at rest the past estimates say, answer by answer, how each ended against its estimate, newest first', () => {
+  const rec = (at: number, ms: number, est: [number, number] | undefined, more: Partial<AnswerRecord> = {}): AnswerRecord => ({ at, kinds: ['fix'], project: 'p', ms, waitedMs: 0, steps: 1, todos: 0, subagents: 0, ...(est !== undefined ? { est } : {}), ...more })
+  const history = [
+    rec(1, 50_000, [30_000, 60_000]),
+    rec(2, 10_000, [30_000, 60_000]),
+    rec(3, 90_000, [30_000, 60_000], { waitedMs: 20_000 }),
+    rec(4, 40_000, undefined),
+    rec(5, 70_000, [30_000, 60_000], { cens: true }),
+  ]
+  const rows = pastOf(history)
+  expect(rows.map(r => [r.at, r.verdict])).toEqual([[3, 'over'], [2, 'early'], [1, 'within']])
+  expect(pastSummary(rows, t)).toBe('1 of 3 within the estimate · 1 early · 1 over')
+  const over = pastLines(rows[0]!, history, t)
+  expect(over.how).toBe('1:10 · 10 s over')
+  expect(over.estimated).toBe('Estimated 30 s–1 min')
+  expect(pastLines(rows[1]!, history, t).how).toBe('0:10 · 20 s early')
+  expect(pastLines(rows[2]!, history, t).how).toBe('0:50 · within ✓')
+  // Its bar: done, green, its estimate bracketed in grey under it, the time past it striped.
+  const bar = answerBar(pastBar(rows[0]!), { theme: 'dark', colors: {}, motion: 'full' })
+  expect(bar).toContain('stroke="#9ba1ab"')
+  expect(bar).toContain('patternTransform="rotate(45)"')
+  expect(answerBar(pastBar(rows[2]!), { theme: 'dark', colors: {}, motion: 'full' })).not.toContain('patternTransform')
+})
+
+test('a subagent the answer waits on gets a card like a background task\'s once it has run a minute; a quicker one a row', () => {
+  const agent = (id: string, startedAt: number, expectedMs: number): Entry => ({ id, station: 'agents', label: id, from: 'core', startedAt, status: 'run', key: 'agent:Explore', expectedMs, usual: { lo: expectedMs * 0.75, hi: expectedMs * 1.25, n: 3, isHere: true } })
+  const entries = [agent('slow', 0, 120_000), agent('quick', 90_000, 10_000), agent('new', 20_000, 0)]
+  expect(agentCardsOf(entries, entries, 100_000, t).map(x => x.id)).toEqual(['slow', 'new'])
+  const slow = taskLines(entries[0]!, entries, 100_000, t, 'solo')
+  expect(slow.status).toBe('about 20 s left')
+  expect(slow.elapsed).toBe('1:40 · within the usual time')
+  expect(slow.basis).toBe('subagent · usual 2–3 min in solo')
+})
+
+test('at rest the pane lists the newest five past estimates, and Show More the rest', async ($, on) => {
+  const e = engine(on)
+  const history: AnswerRecord[] = Array.from({ length: 7 }, (_, i) => ({ at: 1_765_000_000_000 + i * 60_000, kinds: ['fix'], project: '09a6272b', ms: 40_000 + i * 5_000, waitedMs: 0, steps: 1, todos: 0, subagents: 0, est: [30_000, 60_000] as [number, number] }))
+  e.kept.set('answerHistory', history)
+  await $.session.start({ cwd: '/work/solo', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' } as never)
+  expect((await ui.findAll({ type: 'Text' })).map(x => x.text ?? '')).toContain('Past estimates')
+  expect(await ui.find({ type: 'Text', text: /^5 of 7 within the estimate · 2 over$/ })).toBeDefined()
+  expect(await ui.find({ key: `answer-past-${history[6]!.at}` } as never)).toBeDefined()
+  expect(await ui.find({ key: `answer-past-${history[1]!.at}` } as never)).toBeUndefined()
+  await ui.press({ key: 'answer-past-more' })
+  expect(await ui.find({ key: `answer-past-${history[0]!.at}` } as never)).toBeDefined()
+  expect(await ui.find({ type: 'Button', label: 'Show Less' } as never)).toBeDefined()
+  await ui.unmount()
 })

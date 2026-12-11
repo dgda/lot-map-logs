@@ -9,6 +9,7 @@ import { COVERAGE } from './forecast'
 import { activeOf } from './answer'
 import type { AnswerRecord, Ended, Estimate, Kind, Learned, Pace, Run, Running, Split } from './answer'
 import type { Setup } from './map'
+import { change, quietly } from './board'
 import { MOST, barOf, clockOf, progressText } from './progress'
 import { contrastOf, glideOf, idOf, inkOf, progressFor, ribbonAlt, rowRibbon, rulesOf, stripesOf } from './silk'
 import { limitsNow, usdNow, usdText } from './spend'
@@ -180,9 +181,13 @@ export function taskLines(x: Entry, entries: readonly Entry[], now: number, t: S
     .filter(Boolean)
     .join(' · ')
   const isLong = x.openEnded === true || (expected ?? 0) >= LONG_TASK_MS || ranMs >= LONG_TASK_MS
+  // Its usual range: the shortest and longest of its runs, the expected time inside it. Late is past the longest, as an
+  // answer is late only past its estimate's high end; past the middle it is still within its usual time.
+  const lo = expected === undefined ? 0 : Math.min(expected, x.usual?.lo ?? expected)
+  const hi = expected === undefined ? 0 : Math.max(expected, x.usual?.hi ?? expected)
   if (!isRunning) {
     const isFailed = x.status === 'err' || x.status === 'block'
-    const estimatedAt = !isFailed && expected !== undefined && ranMs > expected ? { estimatedAt: expected / ranMs } : {}
+    const estimatedAt = !isFailed && expected !== undefined && ranMs > hi ? { estimatedAt: hi / ranMs } : {}
     return {
       id: x.id,
       label: x.label,
@@ -197,24 +202,24 @@ export function taskLines(x: Entry, entries: readonly Entry[], now: number, t: S
   const elapsed = clockOf(ranMs)
   if (x.openEnded === true) return { id: x.id, label: x.label, status: t.answer.running, elapsed, basis, isLong, isFailed: false, bar: { done: 0, from: 0, to: 0, tone: 'idle' } }
   if (expected === undefined) return { id: x.id, label: x.label, status: t.answer.running, elapsed, basis, isLong, isFailed: false, bar: { done: 0, from: 0, to: 0, tone: 'none' } }
-  if (ranMs > expected) {
-    // Past its usual time: the fill holds short of full until the task reports back, a line where the usual time
-    // fell, and the time past it in the second colour.
-    return { id: x.id, label: x.label, status: t.answer.pastUsual(spanOf(ranMs - expected)), elapsed, basis, isLong, isFailed: false, bar: { done: MOST, from: MOST, to: MOST, tone: 'long', estimatedAt: (expected / ranMs) * MOST } }
+  if (ranMs > hi) {
+    // Past its usual time: the fill holds short of full until the task reports back, a line where its longest run
+    // ended, and the time past it in the second colour.
+    return { id: x.id, label: x.label, status: t.answer.pastUsual(spanOf(ranMs - hi)), elapsed, basis, isLong, isFailed: false, bar: { done: MOST, from: MOST, to: MOST, tone: 'long', estimatedAt: (hi / ranMs) * MOST } }
   }
-  // The bar is time, as the answer's: the run so far fills it, and the band is when its usual runs ended.
-  const lo = Math.min(expected, x.usual?.lo ?? expected)
-  const hi = Math.max(expected, x.usual?.hi ?? expected)
-  const whole = Math.max(hi, ranMs)
+  // The bar is time, as the answer's: the run so far fills it, to its longest usual run, and the bracket under it is
+  // when its usual runs ended. The scale is fixed, so the bracket stays put: past its low end it is under the fill,
+  // and the task is within its usual time. Past the middle, it may end any moment.
+  const isWithin = ranMs >= lo
   return {
     id: x.id,
     label: x.label,
-    status: t.answer.leftOne(spanOf(expected - ranMs)),
-    elapsed,
+    status: ranMs < expected ? t.answer.leftOne(spanOf(expected - ranMs)) : t.answer.anyMoment(spanOf(hi - ranMs)),
+    elapsed: isWithin ? `${elapsed} · ${t.answer.withinUsual}` : elapsed,
     basis,
     isLong,
     isFailed: false,
-    bar: { done: Math.min(MOST, ranMs / whole), from: Math.max(ranMs, lo) / whole, to: 1, tone: 'run' },
+    bar: { done: Math.min(MOST, ranMs / hi), from: lo / hi, to: 1, tone: 'run' },
   }
 }
 
@@ -338,13 +343,14 @@ function repliedLines(ended: Ended, work: NonNullable<Money['pendingWork']>, t: 
     return { status, elapsed, basis: `${which} · ${t.answer.firstRun}`, bar: { done: 0, from: 0, to: 0, tone: 'none' } }
   }
   const left = Math.max(...work.tasks.map(x => (x.expectedMs as number) - x.elapsedMs))
-  if (left <= 0) {
-    // Past its usual time: striped past where it should have ended, and still moving.
-    const over = Math.max(...work.tasks.map(x => x.elapsedMs - (x.expectedMs as number)))
+  const highest = Math.max(...work.tasks.map(x => Math.max(x.expectedMs as number, x.hiMs ?? 0) - x.elapsedMs))
+  if (highest <= 0) {
+    // Past its usual time, its longest run: striped past where it should have ended, and still moving.
+    const over = Math.min(...work.tasks.map(x => x.elapsedMs - Math.max(x.expectedMs as number, x.hiMs ?? 0)))
     return { status, elapsed, basis: `${which} · ${t.answer.longer}`, bar: { done: 1, from: 1, to: 1, tone: 'long', estimatedAt: Math.max(0, Math.min(1, (since - over) / since)) } }
   }
   const lo = Math.max(0, ...work.tasks.map(x => (x.loMs ?? (x.expectedMs as number)) - x.elapsedMs))
-  const hi = Math.max(left, ...work.tasks.map(x => (x.hiMs ?? (x.expectedMs as number)) - x.elapsedMs))
+  const hi = Math.max(left, highest)
   // Paced, so a task that starts late or runs slow slows the fill instead of freezing it; the reply's mark is placed
   // once, where the bar first put it.
   const key = `${work.startedAt}|${ended.tookMs}`
@@ -358,11 +364,11 @@ function repliedLines(ended: Ended, work: NonNullable<Money['pendingWork']>, t: 
   const pace = !isWithin ? { ...placedReply, low: undefined } : placedReply.low !== undefined ? placedReply : { ...placedReply, low: [crossed, placed(prev, next, crossed, hi)] as [number, number] }
   repliedPace = { key, pace }
   const done = pace.done
-  const end = clockTimeOf(work.startedAt + since + left)
+  const end = clockTimeOf(work.startedAt + since + Math.max(0, left))
   return {
     status,
     elapsed: `${elapsed} · ${isWithin ? t.answer.within : t.answer.endsAround(end)}`,
-    basis: `${which} · ${t.answer.leftOne(spanOf(left))}`,
+    basis: `${which} · ${left > 0 ? t.answer.leftOne(spanOf(left)) : t.answer.anyMoment(spanOf(hi))}`,
     bar: { done, from: pace.low !== undefined ? Math.min(done, pace.low[1]) : done + ((1 - done) * lo) / hi, to: 1, tone: 'run', repliedAt: pace.replied ?? 0 },
   }
 }
@@ -520,12 +526,13 @@ export function answerBar(bar: AnswerLines['bar'], setup: Pick<Setup, 'theme' | 
   if (bar.tone === 'none') return svgOf(body + glideOf(0, AY, AW * 0.2, AT, AW * 0.8, 4, k.bar, 0.85, setup.motion))
   // The range the answer should end in: a bracket under the track, from its low end to its high end, its ends turned
   // up toward the track.
-  if ((bar.tone === 'run' || bar.tone === 'wait') && bar.to - bar.from > 0.004) {
+  // On a finished answer, a past estimate, the bracket is grey: amber is for what runs.
+  if ((bar.tone === 'run' || bar.tone === 'wait' || bar.tone === 'done') && bar.to - bar.from > 0.004) {
     const x1 = Math.max(0.75, AW * bar.from)
     const x2 = Math.min(AW - 0.75, AW * Math.min(1, bar.to))
     const top = AY + AT + 1.5
     const foot = AH - 1.25
-    body += `<path class="${id}m" d="M${n1(x1)} ${n1(top)}V${n1(foot)}H${n1(x2)}V${n1(top)}" fill="none" stroke="${ink}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>`
+    body += `<path class="${id}m" d="M${n1(x1)} ${n1(top)}V${n1(foot)}H${n1(x2)}V${n1(top)}" fill="none" stroke="${bar.tone === 'done' ? k.sub : ink}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>`
   }
   const end = AW * Math.min(1, bar.done)
   const at = bar.estimatedAt !== undefined ? AW * Math.min(1, bar.estimatedAt) : bar.tone === 'long' ? 0 : undefined
@@ -559,7 +566,7 @@ export function answerBar(bar: AnswerLines['bar'], setup: Pick<Setup, 'theme' | 
 }
 
 /** The pane's head, above the rows. */
-export async function drawAnswerHead($: EngineInterface, e: PaneInput, setup: Setup, entries: readonly Entry[], now: number, column: number): Promise<RenderElement[]> {
+export async function drawAnswerHead($: EngineInterface, e: PaneInput, setup: Setup, entries: readonly Entry[], now: number, column: number, isPastOpen = false): Promise<RenderElement[]> {
   // The pane is on screen: what the line above the prompt goes by, so the same progress is not shown twice.
   live.paneSeenAt = now
   live.isPaneClosed = false
@@ -631,6 +638,7 @@ export async function drawAnswerHead($: EngineInterface, e: PaneInput, setup: Se
     const split = live.ended?.split
     if (split !== undefined) head.push(...drawSplit($, e, setup, split, t))
     head.push(...drawToday($, e, setup, todayOf(live.history, now), t))
+    head.push(...drawPast($, e, setup, pastOf(live.history), t, isPastOpen))
   }
   head.push(...drawWork($, e, setup, entries, now, column, (run ?? live.last)?.folder ?? live.cwd.split(/[\\/]/).filter(Boolean).pop() ?? ''))
   return head
@@ -771,6 +779,101 @@ function drawToday($: EngineInterface, e: PaneInput, setup: Setup, today: Today,
   ]
 }
 
+// ---- past estimates ------------------------------------------------------------------------------
+
+/** How many past estimates show at first, and how many at most once shown whole. */
+export const PAST_SHOWN = 5
+export const PAST_KEPT = 20
+
+/** One past answer as the list shows it: when, what, how long it took against what was estimated, and its bar. */
+export type PastRow = { at: number; kinds: string; activeMs: number; lo: number; hi: number; verdict: 'early' | 'within' | 'over' }
+
+/** The newest answers that had an estimate and ran to their end, newest first, each against that estimate. */
+export function pastOf(history: readonly AnswerRecord[]): PastRow[] {
+  return history
+    .filter(r => r.est !== undefined && r.cens !== true)
+    .slice(-PAST_KEPT)
+    .reverse()
+    .map(r => {
+      const [lo, hi] = r.est as [number, number]
+      const activeMs = activeOf(r)
+      return { at: r.at, kinds: r.pipeline ?? r.kinds.join(','), activeMs, lo, hi, verdict: activeMs < lo ? 'early' : activeMs > hi ? 'over' : 'within' }
+    })
+}
+
+/** A past answer's bar: the time it took filled, green as every finished answer is, its estimate bracketed under it, and any time past the estimate striped. Each on its own scale, so where it ended against its range reads at a glance. */
+export function pastBar(row: PastRow): AnswerLines['bar'] {
+  const whole = Math.max(row.activeMs, row.hi) * 1.08
+  return { done: row.activeMs / whole, from: row.lo / whole, to: row.hi / whole, tone: 'done', ...(row.verdict === 'over' ? { estimatedAt: row.hi / whole } : {}) }
+}
+
+/** The words of a past answer's row: what it was, and how it went against its estimate. */
+export function pastLines(row: PastRow, history: readonly AnswerRecord[], t: Strings): { what: string; how: string; estimated: string } {
+  const r = history.find(x => x.at === row.at)
+  const what = r === undefined ? '' : r.pipeline !== undefined ? pipelineText(r.pipeline) : capitalized(kindsText(r.kinds, t))
+  const verdict = row.verdict === 'within' ? t.answer.pastWithin : row.verdict === 'early' ? t.answer.pastEarly(spanOf(row.lo - row.activeMs)) : t.answer.pastOver(spanOf(row.activeMs - row.hi))
+  return { what: `${clockTimeOf(row.at)} · ${what}`, how: `${clockOf(row.activeMs)} · ${verdict}`, estimated: capitalized(t.answer.pastEstimated(spanRangeOf(row.lo, row.hi))) }
+}
+
+/** The summary over the list: how many ended within their estimate, and how many early or over. */
+export function pastSummary(rows: readonly PastRow[], t: Strings): string {
+  const count = (v: PastRow['verdict']): number => rows.filter(r => r.verdict === v).length
+  const early = count('early')
+  const over = count('over')
+  return [t.answer.pastSummary(count('within'), rows.length), ...(early > 0 ? [t.answer.pastEarlyN(early)] : []), ...(over > 0 ? [t.answer.pastOverN(over)] : [])].join(' · ')
+}
+
+/**
+ * At rest, below Today: the newest answers' estimates against how long they took, so how right the estimates are is
+ * seen answer by answer, not only as a figure. The newest few, and a button for the rest.
+ */
+function drawPast($: EngineInterface, e: PaneInput, setup: Setup, rows: readonly PastRow[], t: Strings, isOpen: boolean): RenderElement[] {
+  if (rows.length === 0) return []
+  const { Box, Text, Button } = $.ui.resolve(e)
+  const { Svg } = e.surface === 'terminal' ? { Svg: undefined } : $.ui.resolve(e)
+  const shown = isOpen ? rows : rows.slice(0, PAST_SHOWN)
+  const out: RenderElement[] = [
+    <Text key="answer-past-title" weight="semibold" size="caption" wrap="truncate-end">
+      {t.answer.pastTitle}
+    </Text>,
+    <Text key="answer-past-sum" dimColor size="footnote" tabular wrap="truncate-end">
+      {capitalized(pastSummary(rows, t))}
+    </Text>,
+  ]
+  shown.forEach((row, i) => {
+    const words = pastLines(row, live.history, t)
+    const parts: RenderElement[] = [
+      <Box key="top" flexDirection="row" gap={2}>
+        <Box flexGrow={1} flexShrink={1} minWidth={0}>
+          <Text wrap="truncate-end">{words.what}</Text>
+        </Box>
+        <Text dimColor tabular wrap="truncate-end">
+          {words.how}
+        </Text>
+      </Box>,
+    ]
+    if (Svg !== undefined) parts.push(<Svg key="bar" source={answerBar(pastBar(row), setup, `past${i}`)} alt={`${words.what}. ${words.how}. ${words.estimated}`} />)
+    parts.push(
+      <Text key="est" dimColor size="footnote" wrap="truncate-end">
+        {words.estimated}
+      </Text>,
+    )
+    out.push(
+      <Box key={`answer-past-${row.at}`} flexDirection="column" marginTop={1}>
+        {parts}
+      </Box>,
+    )
+  })
+  if (rows.length > PAST_SHOWN) {
+    out.push(<Button key="answer-past-more" plain dimColor label={isOpen ? t.answer.pastLess : t.answer.pastMore} onPress={() => void quietly(() => change($, b => ({ ...b, pastOpen: !isOpen })))} />)
+  }
+  return [
+    <Box key="answer-past" flexDirection="column" marginTop={1}>
+      {out}
+    </Box>,
+  ]
+}
+
 /** Twenty-four bars, one per hour of today, as tall as the work that ended in it; the hour now outlined; 0, 6, 12 and 18 marked. */
 export function todayChart(today: Today, setup: Pick<Setup, 'theme' | 'colors' | 'motion'>): string {
   const k = inkOf(setup)
@@ -876,6 +979,11 @@ export async function drawAnswerBand($: EngineInterface, e: BandInput, setup: Se
  * Under the head: a bar for each call running, the newest four and how many more, and below them the background
  * tasks, each held in place. Shared with nothing but `$.ui.resolve`, so a replay draws it as the pane does.
  */
+/** The running subagents that get a card of their own: those that have run a minute, or usually take one. */
+export function agentCardsOf(shown: readonly Entry[], entries: readonly Entry[], now: number, t: Strings): Entry[] {
+  return shown.filter(x => x.station === 'agents' && taskLines(x, entries, now, t, '').isLong)
+}
+
 export function drawWork($: EngineInterface, e: PaneInput, setup: Setup, entries: readonly Entry[], now: number, column: number, folder: string, shownMs = ENDED_SHOWN_MS): RenderElement[] {
   const { t } = setup
   const { Box, Text } = $.ui.resolve(e)
@@ -885,7 +993,10 @@ export function drawWork($: EngineInterface, e: PaneInput, setup: Setup, entries
   // Background tasks have their own place below, and so do the steps of a subagent sent to the background.
   const tasks = tasksOf(entries, now, shownMs)
   const calls = callsOf(entries, now)
-  const long = calls.shown
+  // A subagent the answer waits on that has run a minute gets a card like a background task's, its time against its
+  // usual time; quicker ones, and every other call, a row.
+  const agents = agentCardsOf(calls.shown, entries, now, t)
+  const long = calls.shown.filter(x => !agents.includes(x))
   const { Svg } = isTerminal ? { Svg: undefined } : $.ui.resolve(e)
   const callRow = (x: Entry, prefix: string): RenderElement => {
     const progress = progressFor(x, 0, now)
@@ -905,6 +1016,36 @@ export function drawWork($: EngineInterface, e: PaneInput, setup: Setup, entries
       </Box>
     )
   }
+  // A long task's card: its name and how it goes, its time, a bar like the answer's, and on what its time rests.
+  const cardOf = (x: Entry, prefix: string, card: TaskLines): RenderElement => {
+    const color = card.isFailed ? { color: 'error' as const } : {}
+    const parts: RenderElement[] = [
+      <Box key="top" flexDirection="row" gap={2}>
+        <Box flexGrow={1} flexShrink={1} minWidth={0}>
+          <Text weight="semibold" wrap="truncate-end" {...color}>
+            {`${card.label} · ${card.status}`}
+          </Text>
+        </Box>
+        <Text dimColor tabular wrap="truncate-end">
+          {card.elapsed}
+        </Text>
+      </Box>,
+    ]
+    const source = Svg !== undefined ? answerBar(card.bar, setup, `${prefix.replace(/[^a-z]/g, '')}${x.id.replace(/[^a-z0-9]/gi, '')}`) : ''
+    if (Svg !== undefined && source !== '') parts.push(<Svg key="bar" source={source} alt={`${card.label}. ${card.status}. ${card.basis}`} />)
+    else if (card.bar.tone !== 'none' && card.bar.tone !== 'idle') parts.push(<Text key="bar" mono color={card.isFailed ? 'error' : card.bar.tone === 'long' ? 'warning' : 'ide'}>{barOf(card.bar.done, 30)}</Text>)
+    parts.push(
+      <Text key="basis" dimColor size="footnote" wrap="truncate-end">
+        {capitalized(card.basis)}
+      </Text>,
+    )
+    return (
+      <Box key={`${prefix}${x.id}`} flexDirection="column" marginTop={1}>
+        {parts}
+      </Box>
+    )
+  }
+  if (agents.length > 0) work.push(...agents.map(x => cardOf(x, 'answer-agent-', taskLines(x, entries, now, t, folder.slice(0, 40)))))
   if (long.length > 0) {
     const more = calls.more
     work.push(
@@ -922,38 +1063,9 @@ export function drawWork($: EngineInterface, e: PaneInput, setup: Setup, entries
         {capitalized(t.answer.inBackground)}
       </Text>,
     ]
-    tasks.shown.forEach((x, i) => {
+    tasks.shown.forEach(x => {
       const card = taskLines(x, entries, now, t, folder.slice(0, 40))
-      if (!card.isLong) {
-        cards.push(callRow(x, 'answer-bg-'))
-        return
-      }
-      const color = card.isFailed ? { color: 'error' as const } : {}
-      const parts: RenderElement[] = [
-        <Box key="top" flexDirection="row" gap={2}>
-          <Box flexGrow={1} flexShrink={1} minWidth={0}>
-            <Text weight="semibold" wrap="truncate-end" {...color}>
-              {`${card.label} · ${card.status}`}
-            </Text>
-          </Box>
-          <Text dimColor tabular wrap="truncate-end">
-            {card.elapsed}
-          </Text>
-        </Box>,
-      ]
-      const source = Svg !== undefined ? answerBar(card.bar, setup, `bg${i}`) : ''
-      if (Svg !== undefined && source !== '') parts.push(<Svg key="bar" source={source} alt={`${card.label}. ${card.status}. ${card.basis}`} />)
-      else if (card.bar.tone !== 'none' && card.bar.tone !== 'idle') parts.push(<Text key="bar" mono color={card.isFailed ? 'error' : card.bar.tone === 'long' ? 'warning' : 'ide'}>{barOf(card.bar.done, 30)}</Text>)
-      parts.push(
-        <Text key="basis" dimColor size="footnote" wrap="truncate-end">
-          {capitalized(card.basis)}
-        </Text>,
-      )
-      cards.push(
-        <Box key={`answer-bg-${x.id}`} flexDirection="column" marginTop={1}>
-          {parts}
-        </Box>,
-      )
+      cards.push(card.isLong ? cardOf(x, 'answer-bg-', card) : callRow(x, 'answer-bg-'))
     })
     if (tasks.more > 0) {
       cards.push(

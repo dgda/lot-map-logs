@@ -723,12 +723,21 @@ test('a long background task has a bar like the answer\'s: time left against its
   expect(Math.round((running.bar.done ?? 0) * 1000)).toBe(Math.round((480_000 / 2_040_000) * 1000))
   // Learned in other projects only: the usual time, with no folder.
   expect(taskLines(task({ expectedMs: 1_800_000, usual: { ...usual, isHere: false } }), [], 480_000, t, 'solo').basis).toBe('usual 28–34 min')
-  // Past it: short of full until it reports back, a line where the usual time fell, the rest in the second colour.
+  // Past it, its longest run: short of full until it reports back, a line where that ran out, the rest in the second colour.
   const past = taskLines(task({ expectedMs: 1_920_000, usual }), [], 2_160_000, t, 'solo')
-  expect(past.status).toBe('4 min past usual')
+  expect(past.status).toBe('2 min past usual')
   expect(past.bar.tone).toBe('long')
   expect(past.bar.done).toBeLessThan(1)
-  expect(Math.round((past.bar.estimatedAt ?? 0) * 1000)).toBe(Math.round(((1_920_000 / 2_160_000) * 0.97) * 1000))
+  expect(Math.round((past.bar.estimatedAt ?? 0) * 1000)).toBe(Math.round(((2_040_000 / 2_160_000) * 0.97) * 1000))
+  // Past its middle, short of its longest: within its usual time, the bracket fixed under the fill, any moment now.
+  const late = taskLines(task({ expectedMs: 1_800_000, usual }), [], 1_900_000, t, 'solo')
+  expect(late.bar.tone).toBe('run')
+  expect(late.status).toBe('any moment now · up to 2 min')
+  expect(late.elapsed).toBe('31:40 · within the usual time')
+  expect(late.bar.from).toBe(1_680_000 / 2_040_000)
+  expect(late.bar.from).toBeLessThan(late.bar.done)
+  expect(running.bar.from).toBe(1_680_000 / 2_040_000)
+  expect(running.elapsed).toBe('8:00')
   const failed = taskLines(task({ expectedMs: 1_800_000, status: 'err', endedAt: 720_000 }), [], 725_000, t, 'solo')
   expect(failed.status).toBe('failed after 12:00')
   expect(failed.isFailed).toBe(true)

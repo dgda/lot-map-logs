@@ -73,6 +73,8 @@ export type Board = {
   zoom?: number
   /** How many rows the docked pane's list is scrolled down from its newest. */
   logOffset?: number
+  /** The answer progress pane's past estimates shown whole, not only the newest few. */
+  pastOpen?: boolean
 }
 
 declare module 'claude-code' {
