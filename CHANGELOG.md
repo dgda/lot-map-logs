@@ -2,6 +2,11 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.17.0-logs.4 (2026-12-11)
+
+- The answer's bar no longer stands still when the estimate grows. Its fill used to be time over (time + what is left), so forty seconds left becoming three minutes froze it for minutes, held from going back. Now the fill keeps what it showed and spends the rest of the bar over the time left now: it slows when the estimate grows, catches up when it shrinks, fills at an even pace when the estimate is right, and never goes back. The same goes for the bar after Claude replies while its tasks run. Where it can only creep, near its end or past the first estimate, a sheen keeps moving over it, stilled by Reduce Motion.
+- The range the answer should end in is a bracket under the bar, its ends turned up, in place of an outlined stretch of the track that read as a second progress bar. The track shows progress and nothing else; the mark where Claude replied moves above it.
+
 ## 0.17.0-logs.3 (2026-12-11)
 
 - The line above the prompt steps aside while the answer progress pane is on screen, as a Live Activity does while its app is in use, so the same progress is not shown twice. It comes back once the pane is closed, or has not been drawn for a few seconds: a hidden tab, a collapsed layout.

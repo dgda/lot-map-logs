@@ -5,7 +5,7 @@ import type { On } from 'claude-code'
 import type { Entry } from '../types'
 import { live, newRun, projectOf } from './answer'
 import type { AnswerRecord } from './answer'
-import { PANE_IN_SIGHT_MS, answerLines, clockTimeOf, isPaneInSight, pendingWorkOf, splitBar, splitOf, stillRunningOf, todayChart, todayOf, waitLimitOf } from './answer-view'
+import { PANE_IN_SIGHT_MS, answerBar, answerLines, clockTimeOf, isPaneInSight, pendingWorkOf, splitBar, splitOf, stillRunningOf, todayChart, todayOf, waitLimitOf } from './answer-view'
 import { learn } from './answer'
 import { setupFrom } from './setup'
 import { noteWaiting } from './register'
@@ -338,4 +338,73 @@ test('the pane counts as on screen only while drawn a moment ago and not closed 
   live.paneSeenAt = undefined
   live.isPaneClosed = undefined
   expect(isPaneInSight(1_001_000)).toBe(false)
+})
+
+// ---- the fill keeps moving as the estimate changes ------------------------------------------------
+
+test('an estimate that grows from 40 s to 3 min slows the fill and never stops or reverses it', () => {
+  const run = newRun(0, '/work/solo')
+  run.kindsFrom = 'haiku'
+  run.kinds = ['question']
+  const at = (s: number, lo: number, hi: number) => answerLines(run, undefined, { state: 'estimate', activeMs: s * 1000, elapsedMs: s * 1000, loMs: lo * 1000, hiMs: hi * 1000, basis: 'kind' }, learn([]), t).bar
+  // At 0:06, 9–40 s left: plain time over the whole, 6 of 46.
+  const first = at(6, 9, 40)
+  expect(Math.round(first.done * 1000)).toBe(Math.round((6 / 46) * 1000))
+  expect(Math.round(first.from * 1000)).toBe(Math.round((15 / 46) * 1000))
+  // Then the estimate grows to three minutes; every second the fill still moves on.
+  let last = first.done
+  for (let s = 7; s <= 60; s++) {
+    const bar = at(s, s < 20 ? 9 : 60, s < 20 ? 40 : 180)
+    expect(bar.done).toBeGreaterThan(last)
+    expect(bar.from).toBeGreaterThanOrEqual(bar.done)
+    expect(bar.to).toBe(1)
+    last = bar.done
+  }
+  expect(last).toBeLessThan(0.97)
+})
+
+test('a right estimate fills the bar at an even pace, and one that shrinks catches it up', () => {
+  const run = newRun(0, '/work/solo')
+  run.kindsFrom = 'haiku'
+  run.kinds = ['question']
+  const at = (s: number, hi: number) => answerLines(run, undefined, { state: 'estimate', activeMs: s * 1000, elapsedMs: s * 1000, loMs: hi * 500, hiMs: hi * 1000, basis: 'kind' }, learn([]), t).bar.done
+  // 100 s in all, the time left shrinking as it should: a tenth each ten seconds.
+  for (let s = 10; s <= 90; s += 10) expect(Math.round(at(s, 100 - s) * 1e6)).toBe(s * 1e4)
+  const fast = newRun(0, '/work/solo')
+  fast.kindsFrom = 'haiku'
+  fast.kinds = ['question']
+  const on = (s: number, hi: number) => answerLines(fast, undefined, { state: 'estimate', activeMs: s * 1000, elapsedMs: s * 1000, loMs: hi * 500, hiMs: hi * 1000, basis: 'kind' }, learn([]), t).bar.done
+  on(10, 90)
+  // Ninety seconds left becomes ten: the fill takes half of what is unfilled in the next ten seconds.
+  expect(Math.round(on(20, 10) * 1e6)).toBe(Math.round((0.1 + 0.9 * 0.5) * 1e6))
+})
+
+test('past the first estimate the line stays where the fill passed it, and the fill creeps with a sheen', () => {
+  const ink = { theme: 'dark' as const, colors: {}, motion: 'full' as const }
+  const run = newRun(0, '/work/solo')
+  run.kindsFrom = 'haiku'
+  run.kinds = ['fix']
+  run.est = [20_000, 40_000]
+  const at = (s: number) => answerLines(run, undefined, { state: 'estimate', activeMs: s * 1000, elapsedMs: s * 1000, loMs: 10_000, hiMs: 60_000, basis: 'kind' }, learn([]), t).bar
+  expect(at(30).estimatedAt).toBeUndefined()
+  const before = at(35)
+  const crossing = at(45)
+  const line = crossing.estimatedAt as number
+  expect(line).toBeGreaterThan(before.done)
+  expect(line).toBeLessThan(crossing.done)
+  // Later drawings keep the line where it was placed.
+  expect(at(80).estimatedAt).toBe(line)
+  expect(answerBar(at(81), ink)).toContain('animation:')
+  // Under Reduce Motion, still.
+  expect(answerBar(at(82), { ...ink, motion: 'reduced' })).not.toContain('animation:')
+})
+
+test('replied while a task runs that slows: the bar after the reply keeps moving, the reply\'s mark stays put', () => {
+  const tasks = (elapsedMs: number, hiMs: number) => [{ label: 'Run the tests', elapsedMs, expectedMs: hiMs, loMs: hiMs * 0.9, hiMs }]
+  const a = answerLines(undefined, ended, undefined, learn([]), t, work(tasks(58_000, 120_000), 100_000)).bar
+  // The task's usual time grows past where the first drawing put it.
+  const b = answerLines(undefined, ended, undefined, learn([]), t, work(tasks(68_000, 600_000), 110_000)).bar
+  expect(b.done).toBeGreaterThan(a.done)
+  expect(b.repliedAt).toBe(a.repliedAt)
+  expect(b.repliedAt).toBeLessThan(b.done)
 })

@@ -505,11 +505,15 @@ test('a progress bar is there only while something runs; an unknown end glides, 
   expect(answerBar(reading.bar, { ...ink, motion: 'reduced' })).not.toContain('animation:')
 })
 
-test('the range the answer should end in is outlined with a mark at each end, so it reads by shape; Increase Contrast gives the track an edge', () => {
+test('the range the answer should end in is a bracket under the track, not a second bar; Increase Contrast gives the track an edge', () => {
   const ink = { theme: 'dark' as const, colors: {}, motion: 'full' as const }
   const svg = answerBar({ done: 0.4, from: 0.55, to: 1, tone: 'run' }, ink)
-  expect(svg).toContain('fill="none" stroke="#e1ac6f"')
-  expect((svg.match(/width="1\.5" height="12" fill="#e1ac6f"/g) ?? []).length).toBe(2)
+  // One path below the track (the track ends at y 12), from 55 % to the end, its ends turned up.
+  expect(svg).toContain('<path class=')
+  expect(svg).toMatch(/d="M220 13\.5V16\.8H399\.3V13\.5" fill="none" stroke="#e1ac6f"/)
+  // Nothing outlined on the track itself, and no sheen while the fill moves on its own.
+  expect(svg).not.toContain('<rect class="abrunm')
+  expect(svg).not.toContain('animation:')
   expect(svg).not.toContain('opacity="0.3"')
   expect(svg).toContain('@media (prefers-contrast: more)')
   // In the light, the fill is the deeper amber, 4.1:1 on its lighter track; a person's own accent still wins.

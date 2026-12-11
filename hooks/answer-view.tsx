@@ -7,7 +7,7 @@ import type { Entry } from '../types'
 import { estimateOf, live, noteFirstEstimate, smoothed } from './answer'
 import { COVERAGE } from './forecast'
 import { activeOf } from './answer'
-import type { AnswerRecord, Ended, Estimate, Kind, Learned, Run, Running, Split } from './answer'
+import type { AnswerRecord, Ended, Estimate, Kind, Learned, Pace, Run, Running, Split } from './answer'
 import type { Setup } from './map'
 import { MOST, barOf, clockOf, progressText } from './progress'
 import { contrastOf, glideOf, idOf, inkOf, progressFor, ribbonAlt, rowRibbon, rulesOf, stripesOf } from './silk'
@@ -218,6 +218,32 @@ export function taskLines(x: Entry, entries: readonly Entry[], now: number, t: S
   }
 }
 
+/**
+ * The bar's fill, moved on from where it was last drawn. The bar's far end is always the high end of what is left, so
+ * a fill drawn as time over (time + what is left) would stand still, or have to go back, each time the estimate grows:
+ * forty seconds left becoming three minutes froze it for minutes. Instead the fill keeps what it showed and spends the
+ * rest of the bar over the time left now: `dt` more of it takes `dt / (dt + left)` of what is unfilled. An estimate
+ * that grows slows it, one that shrinks speeds it, a right one fills it at an even pace, and it never goes back. The
+ * first drawing, or a clock that went back, starts it over as plain time over the whole.
+ */
+export function paced(prev: Pace | undefined, at: number, left: number): Pace {
+  if (prev === undefined || at < prev.at) return { done: Math.min(MOST, at / Math.max(1, at + left)), at }
+  const dt = at - prev.at
+  if (dt === 0) return prev
+  return { ...prev, done: Math.min(MOST, prev.done + ((1 - prev.done) * dt) / (dt + Math.max(0, left))), at }
+}
+
+/** Where a moment already passed, `t`, fell on a paced bar between two drawings of it. */
+function placed(prev: Pace | undefined, next: Pace, t: number, left: number): number {
+  // A first drawing, or one started over: the bar is plain time over the whole.
+  if (prev === undefined || next.at <= prev.at) return Math.min(next.done, t / Math.max(1, next.at + left))
+  if (t <= prev.at) return prev.done
+  return prev.done + (next.done - prev.done) * Math.min(1, (t - prev.at) / (next.at - prev.at))
+}
+
+/** The bar after the reply, paced as the answer's is: kept for the reply it goes on from. */
+let repliedPace: { key: string; pace: Pace } | undefined
+
 /** The kinds as the pane names them, each once, in the order asked. */
 function kindsText(kinds: readonly Kind[], t: Strings): string {
   return [...new Set(kinds)].map(k => t.answer.kinds[k]).join(' + ')
@@ -319,14 +345,20 @@ function repliedLines(ended: Ended, work: NonNullable<Money['pendingWork']>, t: 
   }
   const lo = Math.max(0, ...work.tasks.map(x => (x.loMs ?? (x.expectedMs as number)) - x.elapsedMs))
   const hi = Math.max(left, ...work.tasks.map(x => (x.hiMs ?? (x.expectedMs as number)) - x.elapsedMs))
-  const whole = since + hi
-  const done = Math.min(MOST, since / whole)
+  // Paced, so a task that starts late or runs slow slows the fill instead of freezing it; the reply's mark is placed
+  // once, where the bar first put it.
+  const key = `${work.startedAt}|${ended.tookMs}`
+  const prev = repliedPace?.key === key ? repliedPace.pace : undefined
+  const next = paced(prev, since, hi)
+  const pace = next.replied !== undefined ? next : { ...next, replied: placed(prev, next, repliedAt, hi) }
+  repliedPace = { key, pace }
+  const done = pace.done
   const end = clockTimeOf(work.startedAt + since + left)
   return {
     status,
     elapsed: `${elapsed} · ${t.answer.endsAround(end)}`,
     basis: `${which} · ${t.answer.leftOne(spanOf(left))}`,
-    bar: { done, from: Math.max(done, (since + lo) / whole), to: 1, tone: 'run', repliedAt: repliedAt / whole },
+    bar: { done, from: done + ((1 - done) * lo) / hi, to: 1, tone: 'run', repliedAt: pace.replied ?? 0 },
   }
 }
 
@@ -413,22 +445,30 @@ function linesOf(run: Run | undefined, ended: Ended | undefined, est: Estimate |
     ...(run.kindsFrom !== 'pending' ? [run.pipeline !== undefined ? pipelineText(run.pipeline) : kindsText(run.kinds, t)] : []),
     ...(run.folder !== '' ? [run.folder] : []),
   ].join(' · ')
-  // The bar is time: what has run fills it, and the band after it is when the answer should end, low to high. A
-  // narrow band is a sure estimate. Past the high end of the first estimate a line marks where it ended and the fill
-  // past it turns amber; past the usual time with nothing left to go on, the band is gone.
+  // The bar is time: what has run fills it, its far end is the high end of what is left, and the bracket under it is
+  // when the answer should end, low to high. A narrow bracket is a sure estimate. The fill is paced (see `paced`), so
+  // it keeps moving as the estimate changes and never goes back. Past the high end of the first estimate a line marks
+  // where it ended and the fill past it is striped; past the usual time with nothing left to go on, the bracket is gone.
   const estimateEnd = run.est?.[1]
   const isOver = estimateEnd !== undefined && est.activeMs > estimateEnd
-  const whole = est.state === 'long' ? est.activeMs : est.activeMs + hi
-  const estimatedAt = isOver && whole > 0 ? { estimatedAt: estimateEnd / whole } : {}
-  // The fill never goes back: an estimate that grows narrows the band ahead of it instead.
-  const filled = whole > 0 ? Math.max(run.barDone ?? 0, Math.min(0.97, est.activeMs / whole)) : 0
+  const isPaced = (est.state === 'estimate' || est.state === 'atLeast' || est.state === 'waiting') && hi > 0
+  let pace: Pace | undefined
+  if (isPaced) {
+    const prev = run.pace
+    const next = paced(prev, est.activeMs, hi)
+    // Where the first estimate ended, placed once, when the fill first passed it; a new first estimate places it anew.
+    const over: [number, number] | undefined = !isOver ? undefined : next.over?.[0] === estimateEnd ? next.over : [estimateEnd, placed(prev, next, estimateEnd, hi)]
+    pace = { done: next.done, at: next.at, ...(over !== undefined ? { over } : {}) }
+    run.pace = pace
+  }
+  const estimatedAt = est.state === 'long' ? (isOver && est.activeMs > 0 ? { estimatedAt: estimateEnd / est.activeMs } : {}) : pace?.over !== undefined ? { estimatedAt: pace.over[1] } : {}
+  const filled = pace?.done ?? 0
   const bar =
     est.state === 'long'
       ? { done: 1, from: 1, to: 1, tone: 'long' as const, ...estimatedAt }
-      : whole > 0 && (est.state === 'estimate' || est.state === 'atLeast' || est.state === 'waiting') && hi > 0
-        ? { done: filled, from: Math.max(filled, (est.activeMs + lo) / whole), to: 1, tone: est.state === 'waiting' ? ('wait' as const) : ('run' as const), ...estimatedAt }
+      : pace !== undefined
+        ? { done: filled, from: filled + ((1 - filled) * Math.min(lo, hi)) / hi, to: 1, tone: est.state === 'waiting' ? ('wait' as const) : ('run' as const), ...estimatedAt }
         : { done: 0, from: 0, to: 0, tone: est.state === 'waiting' ? ('wait' as const) : ('none' as const) }
-  if (bar.tone === 'run' || bar.tone === 'wait') run.barDone = bar.done
   const elapsed = t.answer.elapsed(clockOf(est.elapsedMs))
   // When it should be done, on the clock, as Maps says when you arrive: from the middle of what is left.
   const mid = est.midMs ?? (est.loMs !== undefined && est.hiMs !== undefined ? Math.sqrt(Math.max(1, est.loMs) * Math.max(1, est.hiMs)) : undefined)
@@ -437,15 +477,18 @@ function linesOf(run: Run | undefined, ended: Ended | undefined, est: Estimate |
 }
 
 const AW = 400
-const AH = 12
-const AY = 2
+/** The bar's height: a mark's room above the track, the track, and the bracket's room below it. */
+const AH = 18
+const AY = 4
 const AT = 8
 
 /**
  * The head's bar as SVG markup, or nothing at rest: a progress bar is there only while something runs.
  *
- * - Its fill is the time run so far, in the bar's own color, legible on its track in either appearance.
- * - The range it should end in is outlined, with a mark at each end, so it reads by its shape and not a tint.
+ * - Its fill is the time run so far, in the bar's own color, legible on its track in either appearance. The track
+ *   shows progress and nothing else.
+ * - The range it should end in is a bracket under the track, its ends turned up, as a dimension is marked on a
+ *   drawing: a span, not a second bar, and read by its shape, not a tint.
  * - Time past the first estimate is striped as well as amber, after a line where the estimate ended.
  * - Past the usual time with no end in sight, a segment keeps gliding over it, so it never looks finished or frozen.
  * - Every motion follows the system's Reduce Motion, and Increase Contrast gives the track an edge.
@@ -461,14 +504,14 @@ export function answerBar(bar: AnswerLines['bar'], setup: Pick<Setup, 'theme' | 
   let body = `${contrastOf(id)}<rect class="${id}t" x="0" y="${AY}" width="${AW}" height="${AT}" rx="${r}" fill="${k.track}" stroke="${k.text}" stroke-opacity="0" stroke-width="1"/>`
   const ink = bar.tone === 'done' ? k.ok : bar.tone === 'err' ? k.red : bar.tone === 'wait' ? k.sub : k.bar
   if (bar.tone === 'none') return svgOf(body + glideOf(0, AY, AW * 0.2, AT, AW * 0.8, 4, k.bar, 0.85, setup.motion))
-  // The range the answer should end in: a bracket on the track, from its low end to its high end.
+  // The range the answer should end in: a bracket under the track, from its low end to its high end, its ends turned
+  // up toward the track.
   if ((bar.tone === 'run' || bar.tone === 'wait') && bar.to - bar.from > 0.004) {
-    const x1 = AW * bar.from
-    const x2 = AW * Math.min(1, bar.to)
-    body +=
-      `<rect class="${id}m" x="${n1(x1 + 0.5)}" y="${AY + 0.5}" width="${n1(Math.max(1, x2 - x1 - 1))}" height="${AT - 1}" rx="${r - 0.5}" fill="none" stroke="${ink}" stroke-width="1"/>` +
-      `<rect x="${n1(Math.max(0, x1 - 0.75))}" y="0" width="1.5" height="${AH}" fill="${ink}"/>` +
-      `<rect x="${n1(Math.min(AW - 1.5, x2 - 0.75))}" y="0" width="1.5" height="${AH}" fill="${ink}"/>`
+    const x1 = Math.max(0.75, AW * bar.from)
+    const x2 = Math.min(AW - 0.75, AW * Math.min(1, bar.to))
+    const top = AY + AT + 1.5
+    const foot = AH - 1.25
+    body += `<path class="${id}m" d="M${n1(x1)} ${n1(top)}V${n1(foot)}H${n1(x2)}V${n1(top)}" fill="none" stroke="${ink}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>`
   }
   const end = AW * Math.min(1, bar.done)
   const at = bar.estimatedAt !== undefined ? AW * Math.min(1, bar.estimatedAt) : bar.tone === 'long' ? 0 : undefined
@@ -481,17 +524,19 @@ export function answerBar(bar: AnswerLines['bar'], setup: Pick<Setup, 'theme' | 
     body +=
       `<clipPath id="${clipId}"><rect x="0" y="${AY}" width="${n1(Math.max(end, AT))}" height="${AT}" rx="${r}"/></clipPath>` +
       `<g clip-path="url(#${clipId})"><rect x="0" y="${AY}" width="${n1(at)}" height="${AT}" fill="${bar.tone === 'long' ? k.bar : ink}"/><rect x="${n1(at)}" y="${AY}" width="${n1(Math.max(0, end - at))}" height="${AT}" fill="url(#${over.id})"/></g>` +
-      (at > 0 ? `<rect class="${id}m" x="${n1(Math.max(0, at - 0.75))}" y="0" width="1.5" height="${AH}" fill="${k.text}"/>` : '')
+      (at > 0 ? `<rect class="${id}m" x="${n1(Math.max(0, at - 0.75))}" y="${AY - 2}" width="1.5" height="${AT + 4}" fill="${k.text}"/>` : '')
   }
-  // Where Claude replied, on a bar that goes on toward its tasks' end: a short mark below the track, not a line
-  // through it, so it is not read as the end of an estimate.
+  // Where Claude replied, on a bar that goes on toward its tasks' end: a short mark above the track, not a line
+  // through it, so it is not read as the end of an estimate, and clear of the bracket below.
   if (bar.repliedAt !== undefined && bar.repliedAt > 0 && bar.repliedAt < 1) {
     const x = AW * bar.repliedAt
-    body += `<rect class="${id}m" x="${n1(Math.max(0, x - 0.75))}" y="${AY + AT}" width="1.5" height="${AH - AY - AT}" fill="${k.text}"/>`
+    body += `<rect class="${id}m" x="${n1(Math.max(0, x - 0.75))}" y="0" width="1.5" height="${AY - 0.5}" fill="${k.text}"/>`
   }
-  // Running past the usual time: a lighter segment keeps moving over it, so the bar never reads as done or stuck.
-  // A sheen of white, lighter than the fill in either appearance.
-  if (bar.tone === 'long') body += glideOf(0, AY, AW * 0.12, AT, Math.max(0, end - AW * 0.12), 3, '#ffffff', 0.35, setup.motion)
+  // Where the fill can only creep, past the usual time, past the first estimate or near its end: a lighter segment
+  // keeps moving over it, so the bar never reads as done or stuck. A sheen of white, lighter than the fill in either
+  // appearance; still under Reduce Motion, as every glide is.
+  const isCreeping = bar.tone === 'long' || (bar.tone === 'run' && (bar.estimatedAt !== undefined || bar.done >= 0.9))
+  if (isCreeping) body += glideOf(0, AY, AW * 0.12, AT, Math.max(0, end - AW * 0.12), 3, '#ffffff', 0.35, setup.motion)
   return svgOf(body)
 
   function svgOf(inner: string): string {

@@ -539,9 +539,10 @@ export type Run = {
   isForecast?: boolean
   /** Haiku's reading of the todo list: at what working time, and minutes left. */
   te?: [number, number]
-  /** The range last shown, as the working time it ends at, for a drawing that does not jump; and the bar's fill, which never goes back. */
+  /** The range last shown, as the working time it ends at, for a drawing that does not jump. */
   shown?: { lo: number; hi: number; at: number; state: string }
-  barDone?: number
+  /** The bar's fill as last drawn, and where on it the first estimate ended: see `paced`. */
+  pace?: Pace
   /** When it waited on the person, each wait's start and end, for where its time went. */
   waits: [number, number][]
   /** Whether the person was told it waits on them, this wait. */
@@ -831,6 +832,12 @@ export function recordOf(run: Run, now: number, usdNow?: number, isInterrupted =
 }
 
 /** How an answer ended, for the pane until the next message: its time and cost, and the first estimate beside them. */
+/**
+ * A progress bar's fill, as last drawn: how full, at what time on its own clock, and where on it the first estimate
+ * ended once it is past (that estimate's end, and the fill there).
+ */
+export type Pace = { done: number; at: number; over?: [number, number]; replied?: number }
+
 export type Ended = { tookMs: number; activeMs: number; est?: [number, number]; isHit?: boolean; usd?: number; split?: Split }
 
 export function endedOf(record: AnswerRecord): Ended {
