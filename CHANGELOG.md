@@ -2,6 +2,21 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.16.0-logs.3 (2026-12-11)
+
+Reviewed against Apple's Human Interface Guidelines (accessibility, color, progress indicators, motion, writing, buttons):
+
+- Every motion of the answer progress pane, the rows' ribbons and the foot follows the system's Reduce Motion setting: the glides are CSS now, held still by `prefers-reduced-motion`. The `motion` option still stills them too.
+- Light mode bars are legible: the fill is a deeper amber, 4.1:1 on a lighter track (2.5:1 before). The dark track is a shade lighter, so a bar's length shows on the pane.
+- The range the answer should end in is outlined, with a mark at each end, instead of a pale tint that was 1.3:1 to 1.8:1 on the track. Time past the estimate, and past a call's usual time, is striped as well as amber, so it reads without its color; once done it stays striped, in a muted amber, instead of turning a deeper green.
+- With Increase Contrast on, the track gets an edge and the range and estimate marks get heavier.
+- No progress bar at rest: a progress bar is there only while something runs. The figures stay.
+- Past the usual time with no end in sight, the bar no longer stands full and still: it is striped past the estimate and a lighter segment keeps gliding over it, beside `Taking longer than usual`.
+- Each line of the head starts with a capital: `About 3–5 min left`, `Done in 1:30`, `Replied in 0:42`. Ranges say their unit once. Accuracy says `Right 8 times in 10 · 41 answers`, or `Close 7 times in 10 · 24 answers` before the forecast speaks; `est.` is gone from the cost line.
+- The background section's heading is a plain `Background` instead of a line of box-drawing characters that VoiceOver read aloud.
+- The buttons read `Work Log` and `Answer Progress`, in the text's own color, without an arrow, which says a link leaves the app.
+- A call of under three seconds gets no bar on the head.
+
 ## 0.16.0-logs.2 (2026-12-11)
 
 - The forecast reads four cues more, as numbers: the working time of the answer before in the same session, how full the context is, whether the message reads as a follow-up (`yes`, `continue`, a short reply), and how many code blocks, file paths and `@` mentions it holds. On a replay of answers in sessions, they lower its miss at the start (×1.70 against ×1.75) and its interval score (2.39 against 2.46); a test holds them to that.

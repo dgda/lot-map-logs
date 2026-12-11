@@ -1459,7 +1459,7 @@ test('on vscode the zoom buttons, the Work log and the answer progress share the
   expect((await desktop.findAll({ type: 'Button' })).map(b => b.props.key)).toEqual(['open-log', 'open-answer'])
   await desktop.unmount()
   const editor = await $.ui.mount({ ...PANE, surface: 'vscode' })
-  expect((await editor.findAll({ type: 'Button' })).map(b => b.props.label)).toEqual(['Zoom out', 'Zoom in', 'Hide map', 'Work log ↗', 'Answer progress ↗'])
+  expect((await editor.findAll({ type: 'Button' })).map(b => b.props.label)).toEqual(['Zoom out', 'Zoom in', 'Hide map', 'Work Log', 'Answer Progress'])
   // One row holds the line of now and the buttons: they take no row of their own.
   const line = (await editor.findAll({ type: 'Box' })).find(b => b.props.flexDirection === 'row' && /Nothing yet|Nothing is running/.test(b.text ?? '') && /Zoom out/.test(b.text ?? ''))
   expect(line).toBeDefined()

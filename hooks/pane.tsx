@@ -284,7 +284,7 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
         {e.surface !== 'terminal'
           ? [
               <Box key="answer-controls" flexDirection="row" justifyContent="flex-end">
-                <Button key="open-log" plain dimColor label={`${t.progress.logTitle} ↗`} onPress={() => void quietly(() => openLog($, t.progress.logTitle))} />
+                <Button key="open-log" plain label={t.progress.logTitle} onPress={() => void quietly(() => openLog($, t.progress.logTitle))} />
               </Box>,
             ]
           : []}
@@ -412,9 +412,10 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
   const isEditor = e.surface === 'vscode'
   const zoom = isEditor ? state.zoom : undefined
   // The Work log's own pane, opened from every layout but the terminal's, whatever the rows under the map.
-  const openLogButton = <Button key="open-log" plain dimColor label={`${t.progress.logTitle} ↗`} onPress={() => void quietly(() => openLog($, t.progress.logTitle))} />
+  // Title-style labels with no arrow, in the text's own color: an arrow says a link leaves the app, and these open a pane beside the chat.
+  const openLogButton = <Button key="open-log" plain label={t.progress.logTitle} onPress={() => void quietly(() => openLog($, t.progress.logTitle))} />
   // Beside it, the answer progress pane's own, to open it again once it was closed.
-  const openAnswerButtons = setup.answerPane ? [<Button key="open-answer" plain dimColor label={`${t.answer.title} ↗`} onPress={() => void quietly(() => openAnswer($, setup))} />] : []
+  const openAnswerButtons = setup.answerPane ? [<Button key="open-answer" plain label={t.answer.title} onPress={() => void quietly(() => openAnswer($, setup))} />] : []
   const map = <Svg source={drawMap(state, now, setup)} alt={`${t.title}. ${describeNow(state, t)}`} {...(zoom !== undefined ? { width: zoom, height: Math.round(zoom * MAP_ASPECT) } : {})} />
   if (!isEditor) {
     if (isFill) {

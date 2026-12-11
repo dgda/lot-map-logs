@@ -9,7 +9,7 @@ import { COVERAGE } from './forecast'
 import type { AnswerRecord, Ended, Estimate, Kind, Learned, Run, Running } from './answer'
 import type { Setup } from './map'
 import { MOST, barOf, clockOf, progressText } from './progress'
-import { inkOf, progressFor, ribbonAlt, rowRibbon, rulesOf } from './silk'
+import { contrastOf, glideOf, idOf, inkOf, progressFor, ribbonAlt, rowRibbon, rulesOf, stripesOf } from './silk'
 import { limitsNow, usdNow, usdText } from './spend'
 import type { Strings } from './text'
 
@@ -18,6 +18,8 @@ export const ANSWER_PANE = 'lot-map-progress'
 export const ANSWER_ROWS = 12
 /** Long calls shown with a bar of their own. */
 const RUNNING_BARS = 4
+/** A call this quick gets no bar on the head: it would come and go before it could be read. */
+const QUICK_CALL_MS = 3_000
 /** Background tasks shown under the calls, each with a bar like the answer's when it runs long. */
 const BACKGROUND_BARS = 3
 /** A background task this long, or expected to take this long, gets a bar like the answer's; a shorter one a row. */
@@ -68,11 +70,20 @@ export function runningOf(entries: readonly Entry[], now: number, tasks: readonl
 /**
  * The calls running now with a bar on the head, the newest `RUNNING_BARS`, and how many more run. Not background
  * tasks, which have their place below, nor the steps and calls of a subagent sent to the background, which its own
- * bar there stands for.
+ * bar there stands for; nor a quick call, under three seconds and not one that usually takes ten, whose bar would
+ * only flicker.
  */
-export function callsOf(entries: readonly Entry[]): { shown: Entry[]; more: number } {
+export function callsOf(entries: readonly Entry[], now = Number.POSITIVE_INFINITY): { shown: Entry[]; more: number } {
   const behind = new Set(entries.filter(x => x.status === 'run' && x.task !== undefined).map(x => x.task as string))
-  const calls = entries.filter(x => x.status === 'run' && x.key !== undefined && x.station !== 'you' && x.task === undefined && !(x.agentId !== undefined && behind.has(x.agentId)))
+  const calls = entries.filter(
+    x =>
+      x.status === 'run' &&
+      x.key !== undefined &&
+      x.station !== 'you' &&
+      x.task === undefined &&
+      !(x.agentId !== undefined && behind.has(x.agentId)) &&
+      (now - x.startedAt >= QUICK_CALL_MS || (x.expectedMs ?? 0) >= 10_000),
+  )
   const shown = calls.slice(-RUNNING_BARS)
   return { shown, more: calls.length - shown.length }
 }
@@ -228,8 +239,25 @@ export function recentOf(history: readonly AnswerRecord[], now: number): NonNull
   return { ...(last !== undefined ? { last } : {}), today: today.length, todayUsd: today.reduce((sum, r) => sum + (r.usd ?? 0), 0) }
 }
 
-/** The head's words and bar, for the answer running now, the one that just ended, or none. */
+/** A line's first letter capitalized, as every line of the head starts: `About 3–5 min left`, `Done in 1:30`. */
+export const capitalized = (text: string): string => (text === '' ? text : text.charAt(0).toLocaleUpperCase() + text.slice(1))
+
+/** A range of times as its two ends, the unit once where they share it: `3`, `5 min`. */
+export function spanPair(lo: number, hi: number): [string, string] {
+  const a = spanOf(lo)
+  const b = spanOf(hi)
+  const unit = (x: string): string | undefined => (x.includes(' h ') ? undefined : /\d (s|min)$/.exec(x)?.[1])
+  const u = unit(a)
+  return u !== undefined && u === unit(b) ? [a.slice(0, -(u.length + 1)), b] : [a, b]
+}
+
+/** The head's words and bar, for the answer running now, the one that just ended, or none, each line capitalized. */
 export function answerLines(run: Run | undefined, ended: Ended | undefined, est: Estimate | undefined, learned: Learned, t: Strings, money: Money = {}): AnswerLines {
+  const lines = linesOf(run, ended, est, learned, t, money)
+  return { ...lines, status: capitalized(lines.status), basis: capitalized(lines.basis), accuracy: capitalized(lines.accuracy), cost: capitalized(lines.cost), limit: capitalized(lines.limit) }
+}
+
+function linesOf(run: Run | undefined, ended: Ended | undefined, est: Estimate | undefined, learned: Learned, t: Strings, money: Money = {}): AnswerLines {
   const accuracy = accuracyOf(learned, t)
   const fullest = [...(money.limits ?? [])].sort((a, b) => b.percentUsed - a.percentUsed)[0]
   const limit = fullest !== undefined ? t.answer.limit(fullest.kind.replace(/_/g, ' '), Math.round(fullest.percentUsed)) : ''
@@ -238,7 +266,8 @@ export function answerLines(run: Run | undefined, ended: Ended | undefined, est:
   // Always at the end of the cost line: the whole session so far and, at rest, today's answers.
   const session = money.usd !== undefined ? [t.answer.session(`${mark}${usdText(money.usd)}`)] : []
   const today = money.recent !== undefined && money.recent.today > 0 ? [t.answer.today(money.recent.today, usdText(money.recent.todayUsd))] : []
-  const withEst = (parts: string[]): string => (parts.length > 0 ? `${parts.join(' · ')} ${t.answer.est}` : '')
+  // Every figure here is Claude Code's own estimate, as `/cost` gives it; `≈` marks one that is rougher still.
+  const withEst = (parts: string[]): string => parts.join(' · ')
   if (run === undefined || est === undefined) {
     if (ended === undefined) {
       const last = money.recent?.last
@@ -249,7 +278,7 @@ export function answerLines(run: Run | undefined, ended: Ended | undefined, est:
     if ((money.pending ?? 0) > 0) {
       return { status: t.answer.replied(clockOf(ended.tookMs)), elapsed: '', basis: t.answer.background(money.pending ?? 0), accuracy, cost: withEst([...(ended.usd !== undefined ? [`${mark}${usdText(ended.usd)}`] : []), ...session, ...today]), limit, isLimitHigh, bar: { done: 1, from: 1, to: 1, tone: 'wait' } }
     }
-    const was = ended.est !== undefined ? `${t.answer.estimateWas(spanOf(ended.est[0]), spanOf(ended.est[1]))} ${ended.isHit === true ? '✓' : '✗'}` : t.answer.noEstimate
+    const was = ended.est !== undefined ? `${t.answer.estimateWas(...spanPair(ended.est[0], ended.est[1]))} ${ended.isHit === true ? '✓' : '✗'}` : t.answer.noEstimate
     const cost = withEst([...(ended.usd !== undefined ? [`${mark}${usdText(ended.usd)}`] : []), ...session, ...today])
     // One that took longer than its first estimate shows where that estimate ended, and the time past it.
     const estimatedAt = ended.est !== undefined && ended.activeMs > ended.est[1] ? ended.est[1] / ended.activeMs : undefined
@@ -265,7 +294,7 @@ export function answerLines(run: Run | undefined, ended: Ended | undefined, est:
   const lo = est.loMs ?? 0
   const hi = est.hiMs ?? 0
   // A low end of a few seconds says nothing a person can use: the high end alone, `about 15 s left`.
-  const left = spanOf(lo) === spanOf(hi) || lo < 5_000 ? t.answer.leftOne(spanOf(hi)) : t.answer.left(spanOf(lo), spanOf(hi))
+  const left = spanOf(lo) === spanOf(hi) || lo < 5_000 ? t.answer.leftOne(spanOf(hi)) : t.answer.left(...spanPair(lo, hi))
   const status =
     est.state === 'waiting'
       ? t.answer.waiting
@@ -309,40 +338,56 @@ const AH = 12
 const AY = 2
 const AT = 8
 
-/** The head's bar as SVG markup. With nothing to go on yet, a segment glides along the track. */
+/**
+ * The head's bar as SVG markup, or nothing at rest: a progress bar is there only while something runs.
+ *
+ * - Its fill is the time run so far, in the bar's own color, legible on its track in either appearance.
+ * - The range it should end in is outlined, with a mark at each end, so it reads by its shape and not a tint.
+ * - Time past the first estimate is striped as well as amber, after a line where the estimate ended.
+ * - Past the usual time with no end in sight, a segment keeps gliding over it, so it never looks finished or frozen.
+ * - Every motion follows the system's Reduce Motion, and Increase Contrast gives the track an edge.
+ */
 export function answerBar(bar: AnswerLines['bar'], setup: Pick<Setup, 'theme' | 'colors' | 'motion'>, clip = 'ab'): string {
+  if (bar.tone === 'idle') return ''
   const k = inkOf(setup)
   const r = AT / 2
   const n1 = (v: number): string => (Math.round(v * 10) / 10).toString()
-  const rect = (x: number, w: number, fill: string, opacity = 1): string =>
-    w <= 0 ? '' : `<rect x="${n1(x)}" y="${AY}" width="${n1(Math.max(w, AT))}" height="${AT}" rx="${r}" fill="${fill}"${opacity < 1 ? ` opacity="${opacity}"` : ''}/>`
-  let body = `<rect x="0" y="${AY}" width="${AW}" height="${AT}" rx="${r}" fill="${k.track}"/>`
-  if (bar.tone === 'idle') {
-    // Nothing running: an empty track, outlined and dashed, that stands still. Unlike the glide of an answer whose
-    // message is still being read, it says there is nothing to wait for.
-    body = `<rect x=".5" y="${AY + 0.5}" width="${AW - 1}" height="${AT - 1}" rx="${r}" fill="none" stroke="${k.sub}" stroke-width="1" stroke-dasharray="3 4" opacity=".55"/>`
-  } else if (bar.tone === 'none') {
-    const w = AW * 0.2
-    const glide = setup.motion === 'reduced' ? '' : `<animate attributeName="x" values="0;${n1(AW - w)};0" dur="4s" repeatCount="indefinite" calcMode="spline" keySplines=".45 0 .55 1;.45 0 .55 1"/>`
-    body += `<rect x="0" y="${AY}" width="${n1(w)}" height="${AT}" rx="${r}" fill="${k.sub}" opacity=".5">${glide}</rect>`
-  } else {
-    const fill = bar.tone === 'done' ? k.ok : bar.tone === 'long' ? k.late : bar.tone === 'err' ? k.red : bar.tone === 'wait' ? k.sub : k.gold
-    body += rect(AW * bar.from, AW * (bar.to - bar.from), k.gold, 0.3)
-    if (bar.estimatedAt === undefined) body += rect(0, AW * Math.min(1, bar.done), fill)
-    else {
-      // Past the first estimate: the fill up to where it ended in its own colour, the time past it in a second one,
-      // amber while running and the deeper green once done, and a line where the estimate ended.
-      const at = AW * Math.min(1, bar.estimatedAt)
-      const end = AW * Math.min(1, bar.done)
-      const before = bar.tone === 'done' ? k.ok : bar.tone === 'wait' ? k.sub : bar.tone === 'err' ? k.red : k.gold
-      const past = bar.tone === 'done' ? k.deep : k.late
-      body +=
-        `<clipPath id="${clip}"><rect x="0" y="${AY}" width="${n1(Math.max(end, AT))}" height="${AT}" rx="${r}"/></clipPath>` +
-        `<g clip-path="url(#${clip})"><rect x="0" y="${AY}" width="${n1(at)}" height="${AT}" fill="${before}"/><rect x="${n1(at)}" y="${AY}" width="${n1(Math.max(0, end - at))}" height="${AT}" fill="${past}"/></g>` +
-        `<rect x="${n1(Math.max(0, at - 0.75))}" y="0" width="1.5" height="${AH}" fill="${k.text}"/>`
-    }
+  const id = `${clip}${idOf(bar.tone, bar.done, bar.from, bar.to, bar.estimatedAt ?? '')}`
+  const defs: string[] = []
+  const rect = (x: number, w: number, fill: string): string => (w <= 0 ? '' : `<rect x="${n1(x)}" y="${AY}" width="${n1(Math.max(w, AT))}" height="${AT}" rx="${r}" fill="${fill}"/>`)
+  let body = `${contrastOf(id)}<rect class="${id}t" x="0" y="${AY}" width="${AW}" height="${AT}" rx="${r}" fill="${k.track}" stroke="${k.text}" stroke-opacity="0" stroke-width="1"/>`
+  const ink = bar.tone === 'done' ? k.ok : bar.tone === 'err' ? k.red : bar.tone === 'wait' ? k.sub : k.bar
+  if (bar.tone === 'none') return svgOf(body + glideOf(0, AY, AW * 0.2, AT, AW * 0.8, 4, k.bar, 0.85, setup.motion))
+  // The range the answer should end in: a bracket on the track, from its low end to its high end.
+  if ((bar.tone === 'run' || bar.tone === 'wait') && bar.to - bar.from > 0.004) {
+    const x1 = AW * bar.from
+    const x2 = AW * Math.min(1, bar.to)
+    body +=
+      `<rect class="${id}m" x="${n1(x1 + 0.5)}" y="${AY + 0.5}" width="${n1(Math.max(1, x2 - x1 - 1))}" height="${AT - 1}" rx="${r - 0.5}" fill="none" stroke="${ink}" stroke-width="1"/>` +
+      `<rect x="${n1(Math.max(0, x1 - 0.75))}" y="0" width="1.5" height="${AH}" fill="${ink}"/>` +
+      `<rect x="${n1(Math.min(AW - 1.5, x2 - 0.75))}" y="0" width="1.5" height="${AH}" fill="${ink}"/>`
   }
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${AW} ${AH}" width="${AW}" height="${AH}" preserveAspectRatio="none">${rulesOf(setup)}${body}</svg>`
+  const end = AW * Math.min(1, bar.done)
+  const at = bar.estimatedAt !== undefined ? AW * Math.min(1, bar.estimatedAt) : bar.tone === 'long' ? 0 : undefined
+  if (at === undefined) body += rect(0, end, ink)
+  else {
+    // Before the estimate ended, the fill; after it, stripes: amber while it runs, muted once it is done.
+    const over = stripesOf(bar.tone === 'done' ? k.lateDone : k.late)
+    defs.push(over.def)
+    const clipId = `${id}c`
+    body +=
+      `<clipPath id="${clipId}"><rect x="0" y="${AY}" width="${n1(Math.max(end, AT))}" height="${AT}" rx="${r}"/></clipPath>` +
+      `<g clip-path="url(#${clipId})"><rect x="0" y="${AY}" width="${n1(at)}" height="${AT}" fill="${bar.tone === 'long' ? k.bar : ink}"/><rect x="${n1(at)}" y="${AY}" width="${n1(Math.max(0, end - at))}" height="${AT}" fill="url(#${over.id})"/></g>` +
+      (at > 0 ? `<rect class="${id}m" x="${n1(Math.max(0, at - 0.75))}" y="0" width="1.5" height="${AH}" fill="${k.text}"/>` : '')
+  }
+  // Running past the usual time: a lighter segment keeps moving over it, so the bar never reads as done or stuck.
+  // A sheen of white, lighter than the fill in either appearance.
+  if (bar.tone === 'long') body += glideOf(0, AY, AW * 0.12, AT, Math.max(0, end - AW * 0.12), 3, '#ffffff', 0.35, setup.motion)
+  return svgOf(body)
+
+  function svgOf(inner: string): string {
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${AW} ${AH}" width="${AW}" height="${AH}" preserveAspectRatio="none">${rulesOf(setup)}${defs.length > 0 ? `<defs>${defs.join('')}</defs>` : ''}${inner}</svg>`
+  }
 }
 
 /** The pane's head, above the rows. */
@@ -374,12 +419,16 @@ export async function drawAnswerHead($: EngineInterface, e: PaneInput, setup: Se
     const filled = lines.bar.tone === 'none' || lines.bar.tone === 'idle' ? '' : barOf(lines.bar.done, 30)
     if (filled !== '') head.push(<Text key="answer-bar" mono color={lines.bar.tone === 'long' ? 'warning' : 'ide'}>{filled}</Text>)
   } else {
+    // A progress bar only while something runs: at rest the head keeps its figures and no bar.
     const { Svg } = $.ui.resolve(e)
-    head.push(
-      <Box key="answer-bar" flexDirection="column" marginTop={1}>
-        <Svg source={answerBar(lines.bar, setup)} alt={`${lines.status}. ${lines.basis}`} />
-      </Box>,
-    )
+    const source = answerBar(lines.bar, setup)
+    if (source !== '') {
+      head.push(
+        <Box key="answer-bar" flexDirection="column" marginTop={1}>
+          <Svg source={source} alt={`${lines.status}. ${lines.basis}`} />
+        </Box>,
+      )
+    }
   }
   head.push(
     <Box key="answer-basis" flexDirection="row" gap={2} marginTop={isTerminal ? 0 : 1}>
@@ -423,7 +472,7 @@ export function drawWork($: EngineInterface, e: PaneInput, setup: Setup, entries
   // A bar for each call running: model steps, subagents side by side, a command, a skill, against their usual times.
   // Background tasks have their own place below, and so do the steps of a subagent sent to the background.
   const tasks = tasksOf(entries, now, shownMs)
-  const calls = callsOf(entries)
+  const calls = callsOf(entries, now)
   const long = calls.shown
   const { Svg } = isTerminal ? { Svg: undefined } : $.ui.resolve(e)
   const callRow = (x: Entry, prefix: string): RenderElement => {
@@ -457,8 +506,8 @@ export function drawWork($: EngineInterface, e: PaneInput, setup: Setup, entries
   // answer's, its time left against its usual time in this project, a short one with a row like the calls above.
   if (tasks.shown.length > 0) {
     const cards: RenderElement[] = [
-      <Text key="answer-bg-title" dimColor size="footnote" wrap="truncate-end">
-        {`── ${t.answer.inBackground} ──`}
+      <Text key="answer-bg-title" weight="semibold" size="caption" wrap="truncate-end">
+        {capitalized(t.answer.inBackground)}
       </Text>,
     ]
     tasks.shown.forEach((x, i) => {
@@ -480,11 +529,12 @@ export function drawWork($: EngineInterface, e: PaneInput, setup: Setup, entries
           </Text>
         </Box>,
       ]
-      if (Svg !== undefined) parts.push(<Svg key="bar" source={answerBar(card.bar, setup, `bg${i}`)} alt={`${card.label}. ${card.status}. ${card.basis}`} />)
+      const source = Svg !== undefined ? answerBar(card.bar, setup, `bg${i}`) : ''
+      if (Svg !== undefined && source !== '') parts.push(<Svg key="bar" source={source} alt={`${card.label}. ${card.status}. ${card.basis}`} />)
       else if (card.bar.tone !== 'none' && card.bar.tone !== 'idle') parts.push(<Text key="bar" mono color={card.isFailed ? 'error' : card.bar.tone === 'long' ? 'warning' : 'ide'}>{barOf(card.bar.done, 30)}</Text>)
       parts.push(
         <Text key="basis" dimColor size="footnote" wrap="truncate-end">
-          {card.basis}
+          {capitalized(card.basis)}
         </Text>,
       )
       cards.push(
