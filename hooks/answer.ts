@@ -5,7 +5,7 @@
 import type { EngineInterface } from 'claude-code'
 
 import { HAIKU_GUESS, MIN_FIT, NEIGHBOURS, REGRESSION, blendLeft, leftOf, learnForecast, opinionOf, snapshotLeft, snapshotWeight } from './forecast'
-import type { Case, Expert, Forecast, Moment, Sample, Scope, Timeline } from './forecast'
+import type { Case, Cue, Expert, Forecast, Moment, Sample, Scope, Timeline } from './forecast'
 
 /** The kinds of work a message may ask for, in the order a person would name them. */
 export const KINDS = ['question', 'fix', 'build', 'review', 'research', 'test', 'pipeline', 'other'] as const
@@ -44,6 +44,8 @@ export type AnswerRecord = {
   len?: number
   /** What Haiku read of the message's size beside its kinds, and its guess of minutes. */
   f?: Scope
+  /** What the session and the message's shape said: the answer before's time, the context, a follow-up, counts. */
+  cue?: Cue
   /** Its timeline: working time at each step of the main loop and at each change of its todos. */
   tl?: Timeline
   /** Interrupted before it ended: it took at least `ms`. Learned from as such, never judged. */
@@ -103,6 +105,7 @@ export function recordFrom(v: unknown): AnswerRecord | undefined {
     : undefined
   const est = Array.isArray(r.est) && r.est.length === 2 && count(r.est[0]) !== undefined && count(r.est[1]) !== undefined ? ([r.est[0], r.est[1]] as [number, number]) : undefined
   const scope = scopeFrom(r.f)
+  const cue = cueFrom(r.cue)
   const tl = timelineFrom(r.tl)
   const te = Array.isArray(r.te) && r.te.length === 2 && count(r.te[0]) !== undefined && count(r.te[1]) !== undefined ? ([r.te[0], r.te[1]] as [number, number]) : undefined
   return {
@@ -122,6 +125,7 @@ export function recordFrom(v: unknown): AnswerRecord | undefined {
     ...(typeof r.effort === 'string' && LABEL.test(r.effort) ? { effort: r.effort } : {}),
     ...(count(r.len) !== undefined && (r.len as number) <= 32 ? { len: Math.round(r.len as number) } : {}),
     ...(scope !== undefined ? { f: scope } : {}),
+    ...(cue !== undefined ? { cue } : {}),
     ...(tl !== undefined ? { tl } : {}),
     ...(r.cens === true ? { cens: true as const } : {}),
     ...(r.v === 2 ? { v: 2 as const } : {}),
@@ -147,6 +151,40 @@ export function scopeFrom(v: unknown): Scope | undefined {
     ...(hm !== undefined ? { hm } : {}),
   }
   return Object.keys(out).length > 0 ? out : undefined
+}
+
+/** The cues read back: numbers in their ranges, anything else dropped. */
+export function cueFrom(v: unknown): Cue | undefined {
+  if (v === null || typeof v !== 'object') return undefined
+  const r = v as Record<string, unknown>
+  const num = (x: unknown, lo: number, hi: number): number | undefined => (typeof x === 'number' && Number.isFinite(x) && x >= lo && x <= hi ? Math.round(x) : undefined)
+  const prev = num(r.prev, 1, 86_400_000)
+  const ctx = num(r.ctx, 0, 100)
+  const cb = num(r.cb, 0, 999)
+  const pa = num(r.pa, 0, 999)
+  const mt = num(r.mt, 0, 999)
+  const out: Cue = {
+    ...(prev !== undefined ? { prev } : {}),
+    ...(ctx !== undefined ? { ctx } : {}),
+    ...(r.fu === 1 ? { fu: 1 as const } : {}),
+    ...(cb !== undefined ? { cb } : {}),
+    ...(pa !== undefined ? { pa } : {}),
+    ...(mt !== undefined ? { mt } : {}),
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+/** A short reply that goes on with the work rather than asking for new work: `yes`, `continue`, `go ahead`. */
+const FOLLOW_UP = /^\s*(y|yes|yep|yeah|ok|okay|sure|continue|go|go on|go ahead|do it|proceed|next|keep going|sounds good|looks good|lgtm|thanks|thank you|please do|yes please)\b[\s.!,]*/i
+
+/** The shape of a message as numbers: whether it reads as a follow-up, and how many code blocks, file paths and `@` mentions it holds. The words go nowhere. */
+export function shapeOf(text: string): Pick<Cue, 'fu' | 'cb' | 'pa' | 'mt'> {
+  const t = text.slice(0, 20_000)
+  const isFollowUp = t.trim().length <= 60 && FOLLOW_UP.test(t)
+  const cb = Math.floor((t.match(/```/g) ?? []).length / 2)
+  const pa = (t.match(/(?:^|[\s(`'"@])(?:~|\.{1,2})?\/?(?:[\w.-]+\/)+[\w.-]+\.[A-Za-z0-9]{1,8}\b/g) ?? []).length
+  const mt = (t.match(/(?:^|\s)@[\w./-]+/g) ?? []).length
+  return { ...(isFollowUp ? { fu: 1 as const } : {}), cb: Math.min(999, cb), pa: Math.min(999, pa), mt: Math.min(999, mt) }
 }
 
 function timelineFrom(v: unknown): Timeline | undefined {
@@ -178,9 +216,16 @@ export async function writeHistory($: EngineInterface, history: readonly AnswerR
 }
 
 /** Two histories as one: each answer once, by when it ended, its folder's hash and its time; in order; the newest HISTORY. */
+/** A record as one string whatever the order of its fields: the same answer read by two sessions or two machines is one. */
+export function keyOf(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(keyOf).join(',')}]`
+  if (v !== null && typeof v === 'object') return `{${Object.keys(v).sort().map(k => `${JSON.stringify(k)}:${keyOf((v as Record<string, unknown>)[k])}`).join(',')}}`
+  return JSON.stringify(v) ?? 'null'
+}
+
 export function mergeRecords(a: readonly AnswerRecord[], b: readonly AnswerRecord[], drop: readonly AnswerRecord[] = []): AnswerRecord[] {
   // The same answer is the same record whole, as two machines or two sessions read it.
-  const key = (r: AnswerRecord): string => JSON.stringify(r)
+  const key = keyOf
   const dropped = new Set(drop.map(key))
   const seen = new Map<string, AnswerRecord>()
   for (const r of [...a, ...b]) if (!dropped.has(key(r))) seen.set(key(r), r)
@@ -205,7 +250,7 @@ export async function saveHistory($: EngineInterface, add: readonly AnswerRecord
     const value = isVersioned ? (held as { value: unknown }).value : held
     const stored = Array.isArray(value) ? value.map(recordFrom).filter((r): r is AnswerRecord => r !== undefined) : []
     // This session's new answers are new whatever they look like; only the one reopened is taken out.
-    const key = (r: AnswerRecord): string => JSON.stringify(r)
+    const key = keyOf
     const dropped = new Set(drop.map(key))
     // An import merges: an answer the store already holds is held once.
     const merged = isMerge ? mergeRecords(stored, add, drop) : [...stored.filter(r => !dropped.has(key(r))), ...add].sort((x, y) => x.at - y.at).slice(-HISTORY)
@@ -222,8 +267,8 @@ export async function saveHistory($: EngineInterface, add: readonly AnswerRecord
     }
     if ((wrote as { isSet?: unknown } | null)?.isSet !== false) return merged
   }
-  const dropped = new Set(drop.map(r => JSON.stringify(r)))
-  return [...(await readHistory($)).filter(r => !dropped.has(JSON.stringify(r))), ...add].slice(-HISTORY)
+  const dropped = new Set(drop.map(keyOf))
+  return [...(await readHistory($)).filter(r => !dropped.has(keyOf(r))), ...add].slice(-HISTORY)
 }
 
 /** Whether the shared history has answers this session has not: another session's, since it last read. */
@@ -374,6 +419,7 @@ export function sampleOf(r: AnswerRecord): Sample {
     ...(r.effort !== undefined ? { effort: r.effort } : {}),
     ...(r.len !== undefined ? { len: r.len } : {}),
     ...(r.f !== undefined ? { f: r.f } : {}),
+    ...(r.cue !== undefined ? { cue: r.cue } : {}),
     active: activeOf(r),
     ...(r.cens === true ? { cens: true } : {}),
     ...(r.tl !== undefined ? { tl: r.tl } : {}),
@@ -469,6 +515,8 @@ export type Run = {
   len?: number
   /** What Haiku read of the message's size. */
   f?: Scope
+  /** What the session and the message's shape said when it was sent. */
+  cue?: Cue
   /** Working time at each step of the main loop, and at each change of its todos: done and total. */
   stepAt: number[]
   todoAt: [number, number, number][]
@@ -568,6 +616,7 @@ export function caseOfRun(run: Run): Case {
     ...(run.effort !== undefined ? { effort: run.effort } : {}),
     ...(run.len !== undefined ? { len: run.len } : {}),
     ...(run.f !== undefined ? { f: run.f } : {}),
+    ...(run.cue !== undefined ? { cue: run.cue } : {}),
   }
 }
 
@@ -751,6 +800,7 @@ export function recordOf(run: Run, now: number, usdNow?: number, isInterrupted =
     ...(run.effort !== undefined && LABEL.test(run.effort) ? { effort: run.effort } : {}),
     ...(run.len !== undefined ? { len: run.len } : {}),
     ...(run.f !== undefined ? { f: run.f } : {}),
+    ...(run.cue !== undefined ? { cue: run.cue } : {}),
     ...(run.stepAt.length > 0 || run.todoAt.length > 0
       ? { tl: { s: evenly(run.stepAt, TIMELINE_STEPS).map(x => Math.round(x / 100) * 100), ...(run.todoAt.length > 0 ? { t: evenly(run.todoAt, TIMELINE_TODOS) } : {}) } }
       : {}),

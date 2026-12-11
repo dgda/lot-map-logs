@@ -2,6 +2,12 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.16.0-logs.2 (2026-12-11)
+
+- The forecast reads four cues more, as numbers: the working time of the answer before in the same session, how full the context is, whether the message reads as a follow-up (`yes`, `continue`, a short reply), and how many code blocks, file paths and `@` mentions it holds. On a replay of answers in sessions, they lower its miss at the start (×1.70 against ×1.75) and its interval score (2.39 against 2.46); a test holds them to that.
+- `/lot-map-stats`'s replay learns again every five answers while the history is short. Before, with fewer than 35 answers, it never learned past the first ten, and the forecast's row was the percentiles'.
+- Records are matched whole whatever the order of their fields, so an import never keeps the same answer twice.
+
 ## 0.16.0-logs.1 (2026-12-11)
 
 - The answer progress estimate is a forecast, from 20 answers on, checked on answers it had not seen. Four opinions in log time, weighted by how right each has been lately: a robust, regularised regression on the kinds, project, pipeline, model, effort, the message's length and Haiku's reading of its size; the past answers most like it; the records' percentiles; and Haiku's guess of minutes, recalibrated. Its range is calibrated to hold 80 % of answers, from their errors on unseen answers, starting wide while there are few, its level moving when recent answers fall outside it. The time left is what answers like it still had to go at this point, so one past its usual time has more left, not none. Once 20 answers carry timelines, a model of moments, trained on points inside past answers, reads how far this one is by its steps, their pace and its todos.

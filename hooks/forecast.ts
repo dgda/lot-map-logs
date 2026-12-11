@@ -44,7 +44,15 @@ export type Case = {
   /** The message's length, as log2 of its characters, rounded. */
   len?: number
   f?: Scope
+  cue?: Cue
 }
+
+/**
+ * What the session and the message's shape said when it was sent, numbers alone: the working time of the answer
+ * before it in the same session, how full the context was (0 to 100), whether it reads as a follow-up (`yes`,
+ * `continue`, a short reply), and how many code blocks, file paths and `@` mentions it holds.
+ */
+export type Cue = { prev?: number; ctx?: number; fu?: 1; cb?: number; pa?: number; mt?: number }
 
 /** A past answer as the forecast learns from it: its case, its working time, and whether it was interrupted first. */
 export type Sample = Case & { active: number; cens?: boolean; tl?: Timeline }
@@ -223,6 +231,16 @@ export function featuresOf(c: Case): Record<string, number> {
   if (c.model !== undefined) f[`m:${c.model}`] = 1
   if (c.effort !== undefined) f[`e:${c.effort}`] = 1
   if (c.len !== undefined) f.len = c.len / 10
+  const q = c.cue
+  if (q !== undefined) {
+    // The answer before in this session, around a minute; the context, as a share; the shape of the message.
+    if (q.prev !== undefined && q.prev > 0) f.prev = (Math.log(q.prev) - Math.log(60_000)) / 2
+    if (q.ctx !== undefined) f.ctx = q.ctx / 100
+    if (q.fu === 1) f.fu = 1
+    if (q.cb !== undefined) f.cb = Math.log1p(q.cb)
+    if (q.pa !== undefined) f.pa = Math.log1p(q.pa)
+    if (q.mt !== undefined) f.mt = Math.log1p(q.mt)
+  }
   const s = c.f
   if (s !== undefined) {
     if (s.sc !== undefined) f[`sc:${s.sc}`] = 1
@@ -259,6 +277,8 @@ function distanceOf(a: Case, sigA: string, b: Case, sigB: string): number {
   if (a.len !== undefined && b.len !== undefined) d += Math.abs(a.len - b.len) * 0.12
   if (a.f?.sc !== undefined && b.f?.sc !== undefined) d += Math.abs(a.f.sc - b.f.sc) * 0.25
   if (a.f?.files !== undefined && b.f?.files !== undefined) d += Math.abs(Math.log1p(a.f.files) - Math.log1p(b.f.files)) * 0.2
+  if ((a.cue?.fu ?? 0) !== (b.cue?.fu ?? 0)) d += 0.5
+  if (a.cue?.prev !== undefined && b.cue?.prev !== undefined && a.cue.prev > 0 && b.cue.prev > 0) d += Math.abs(Math.log(a.cue.prev) - Math.log(b.cue.prev)) * 0.1
   return d
 }
 

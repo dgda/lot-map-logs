@@ -239,7 +239,7 @@ test('an answer leaves a record of its kinds and times, and never the message or
   const history = e.kept.get('answerHistory') as AnswerRecord[]
   expect(history.length).toBe(1)
   // Labels and numbers: the message's length as log2 of its characters, and the todos' timeline as counts.
-  expect(history[0]).toEqual({ at: 1_090_000, kinds: ['fix', 'test'], project: SOLO, ms: 90_000, waitedMs: 0, steps: 0, todos: 2, subagents: 1, len: 6, tl: { s: [], t: [[0, 1, 2]] } })
+  expect(history[0]).toEqual({ at: 1_090_000, kinds: ['fix', 'test'], project: SOLO, ms: 90_000, waitedMs: 0, steps: 0, todos: 2, subagents: 1, len: 6, cue: { cb: 0, pa: 0, mt: 0 }, tl: { s: [], t: [[0, 1, 2]] } })
   const stored = JSON.stringify([...e.kept])
   expect(stored).not.toContain('hunter2')
   expect(stored).not.toContain('/work/solo')

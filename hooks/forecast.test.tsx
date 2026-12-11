@@ -2,10 +2,11 @@ import { expect, test } from 'claude-code/testing'
 
 import type { On } from 'claude-code'
 
-import { activeOf, estimateOf, historyFor, learn, learnAll, newRun, projectOf, recordFrom, smoothed } from './answer'
+import { activeOf, cueFrom, estimateOf, historyFor, learn, learnAll, newRun, projectOf, recordFrom, shapeOf, smoothed } from './answer'
 import type { AnswerRecord, Kind } from './answer'
 import { backtest, statsOf } from './backtest'
-import { COVERAGE, fitLinear, leftOf, meanOf, opinionOf, predictLinear } from './forecast'
+import { COVERAGE, emptyScore, fitLinear, leftOf, meanOf, opinionOf, predictLinear } from './forecast'
+const emptyScoreStub = emptyScore
 import { readingFromReply } from './kinds'
 import { exportOf, importOf, mergeHistory } from './sync'
 import { stringsFor } from './text'
@@ -37,14 +38,26 @@ export function synthetic(n: number, seed = 7, withTimelines = true): AnswerReco
   const r = rng(seed)
   const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)] as T
   const out: AnswerRecord[] = []
+  // Sessions of a few answers each: a session's work runs alike (its answers share a factor), its context fills up,
+  // and the answer before is the best clue to the next.
+  let sessionFactor = 1
+  let prev: number | undefined
+  let ctx = 5
   for (let i = 0; i < n; i++) {
+    if (i % 6 === 0) {
+      sessionFactor = Math.exp(0.45 * normal(r))
+      prev = undefined
+      ctx = 5
+    }
+    const isFollowUp = prev !== undefined && r() < 0.2
+    const paths = Math.floor(r() * 4)
     const kinds: Kind[] = r() < 0.25 ? [pick(['fix', 'build', 'review'] as const), 'test'] : [pick(['question', 'fix', 'fix', 'build', 'review', 'research', 'test', 'other'] as const)]
     const project = pick(PROJECTS)
     const model = r() < 0.7 ? 'opus 5.5' : 'sonnet 5.5'
     const sc = Math.min(4, Math.max(0, Math.round((kinds.includes('build') ? 3 : kinds.includes('question') ? 0 : 2) + normal(r) * 0.7)))
     const files = Math.max(0, Math.round(sc * 2 + normal(r)))
     const projectFactor = project === PROJECTS[1] ? 1.8 : project === PROJECTS[2] ? 0.7 : 1
-    const mean = kinds.reduce((s, k) => s + (BASE[k] ?? 60_000), 0) * projectFactor * (model === 'sonnet 5.5' ? 0.75 : 1) * 1.45 ** (sc - 2)
+    const mean = kinds.reduce((s, k) => s + (BASE[k] ?? 60_000), 0) * projectFactor * (model === 'sonnet 5.5' ? 0.75 : 1) * 1.45 ** (sc - 2) * sessionFactor * (isFollowUp ? 0.35 : 1) * (1 + ctx / 200) * 1.08 ** paths
     const active = Math.max(3_000, mean * Math.exp(0.45 * normal(r)))
     const hm = Math.max(0.05, (mean / 60_000) * Math.exp(0.6 * normal(r)) * 0.6)
     const isCut = r() < 0.05
@@ -67,7 +80,10 @@ export function synthetic(n: number, seed = 7, withTimelines = true): AnswerReco
       f: { sc, files, tests: kinds.includes('test') ? 1 : 0, research: kinds.includes('research') ? 1 : 0, deliv: kinds.length, hm: Math.round(hm * 100) / 100 },
       ...(withTimelines ? { tl: { s: steps.slice(0, 40), ...(todoAt.length > 0 ? { t: todoAt } : {}) } } : {}),
       ...(isCut ? { cens: true as const } : {}),
+      cue: { ...(prev !== undefined ? { prev: Math.round(prev) } : {}), ctx: Math.round(ctx), ...(isFollowUp ? { fu: 1 as const } : {}), cb: 0, pa: paths, mt: 0 },
     })
+    if (!isCut) prev = active
+    ctx = Math.min(95, ctx + 8 + r() * 10)
   }
   return out
 }
@@ -94,6 +110,29 @@ test('the gate: on answers it had not seen, the forecast beats the records\' per
   expect(ends[1] ?? 1).toBeLessThan(ends[0] ?? 0)
   expect(ends[2] ?? 1).toBeLessThan(ends[1] ?? 0)
   expect(ends[3] ?? 1).toBeLessThan(ends[2] ?? 0)
+})
+
+test('what the session and the message\'s shape say earn their place: with them the forecast scores better at the start than without', () => {
+  const history = synthetic(360, 61)
+  const stripped = history.map(r => {
+    const { cue: _cue, ...rest } = r
+    void _cue
+    return rest as AnswerRecord
+  })
+  const withCues = meanOf(backtest(history, true, 30).at[0] ?? emptyScoreStub())
+  const without = meanOf(backtest(stripped, true, 30).at[0] ?? emptyScoreStub())
+  console.log(`@@CUES at start with ${JSON.stringify(withCues)} · without ${JSON.stringify(without)}`)
+  expect(withCues.interval).toBeLessThan(without.interval)
+  expect(withCues.mae).toBeLessThan(without.mae)
+})
+
+test('a message\'s shape is numbers alone: a follow-up, code blocks, file paths and mentions', () => {
+  expect(shapeOf('yes, go ahead')).toEqual({ fu: 1, cb: 0, pa: 0, mt: 0 })
+  expect(shapeOf('continue')).toEqual({ fu: 1, cb: 0, pa: 0, mt: 0 })
+  expect(shapeOf('yes but first rewrite the whole export module, then add tests for hooks/answer.ts and src/app/main.tsx')).toEqual({ cb: 0, pa: 2, mt: 0 })
+  expect(shapeOf('look at @hooks/kinds.ts\n```ts\nconst a = 1\n```\nand ```b```')).toEqual({ cb: 2, pa: 1, mt: 1 })
+  // Read back: numbers in range or dropped.
+  expect(cueFrom({ prev: 61_234.6, ctx: 140, fu: 1, cb: -1, pa: 3, mt: 'x' })).toEqual({ prev: 61_235, fu: 1, pa: 3 })
 })
 
 test('with no timelines the forecast still beats the percentiles at the start, where only the message is known', () => {
@@ -302,6 +341,8 @@ test('Haiku is given what answers here took before beside the message, and what 
   await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
   const kept = e.kept.get('answerHistory') as AnswerRecord[]
   expect(kept[kept.length - 1]?.f).toEqual({ sc: 2, files: 2, tests: 0, research: 0, deliv: 1, hm: 3 })
+  // What the session and the message's shape said: numbers, no words.
+  expect(kept[kept.length - 1]?.cue).toEqual({ cb: 0, pa: 0, mt: 0 })
   expect(JSON.stringify([...e.kept])).not.toContain('hunter2')
 })
 
@@ -415,6 +456,8 @@ test('sessions share one history: an answer saved here keeps the ones another se
   e.at(1_060_000)
   await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
   expect((e.kept.get('answerHistory') as AnswerRecord[]).length).toBe(31)
+  // This session's first answer has no answer before it to go by.
+  expect((e.kept.get('answerHistory') as AnswerRecord[]).find(r => r.at === 1_060_000)?.cue?.prev).toBeUndefined()
   // And 30 more while this one is idle: the next message reads them in, and the forecast speaks from them.
   e.kept.set('answerHistory', [...(e.kept.get('answerHistory') as AnswerRecord[]), ...synthetic(30, 52).map(r => ({ ...r, at: r.at + 5 }))])
   await $.turn.start({ text: 'fix the export', turnId: 't2' } as never)
@@ -427,4 +470,6 @@ test('sessions share one history: an answer saved here keeps the ones another se
   e.at(1_130_000)
   await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' } as never)
   expect((e.kept.get('answerHistory') as AnswerRecord[]).length).toBe(62)
+  // The second carries the first's working time: the session's own clue to the next.
+  expect((e.kept.get('answerHistory') as AnswerRecord[]).find(r => r.at === 1_130_000)?.cue?.prev).toBe(60_000)
 })

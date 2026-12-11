@@ -21,6 +21,7 @@ export function runAt(r: AnswerRecord, t: number): Run {
   if (r.model !== undefined) run.model = r.model
   if (r.effort !== undefined) run.effort = r.effort
   if (r.len !== undefined) run.len = r.len
+  if (r.cue !== undefined) run.cue = r.cue
   if (r.f !== undefined) run.f = r.f
   run.stages = (r.stages ?? []).filter(s => s.atMs <= t)
   const steps = (r.tl?.s ?? []).filter(s => s <= t)
@@ -42,7 +43,9 @@ export function backtest(history: readonly AnswerRecord[], forecast: boolean, fr
   const at = POINTS.map(() => emptyScore())
   let none = 0
   const n = history.length
-  const block = Math.max(25, Math.ceil(n / 12))
+  // Learned again every few answers while the history is short, so the forecast speaks as soon as it would have;
+  // some twelve times in all once it is long.
+  const block = Math.max(5, Math.ceil(n / 12))
   let learned: Learned | undefined
   for (let i = from; i < n; i++) {
     if (learned === undefined || (i - from) % block === 0) learned = forecast ? learnAll(history.slice(0, i)) : learn(history.slice(0, i))

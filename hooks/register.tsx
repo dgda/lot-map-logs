@@ -13,7 +13,7 @@ import { SHELL_TOOLS, exitCodeOf, expectedMs, isOpenEnded, keptTimes, mergeTimes
 import { AFTER_MS } from './silk'
 import { readBoard } from './board'
 import { terminalMap } from './terminal'
-import { activeNow, endedOf, estimateOf, historyFor, isBehind, learnAll, live, mergeRecords, milestoneOf, newRun, noteFirstEstimate, noteStep, pipelineOf, projectOf, reach, readHistory, rebase, recordOf, reopen, saveHistory, setTodos } from './answer'
+import { activeNow, activeOf, endedOf, estimateOf, historyFor, isBehind, learnAll, live, mergeRecords, milestoneOf, newRun, noteFirstEstimate, noteStep, pipelineOf, projectOf, reach, readHistory, rebase, recordOf, reopen, saveHistory, setTodos, shapeOf } from './answer'
 import { statsOf } from './backtest'
 import { SYNC_FILE, exportOf, importOf, mergeHistory, readSync, writeSync } from './sync'
 import type { Run, TodoStatus } from './answer'
@@ -297,6 +297,8 @@ export const register: Register = (on, options) => {
   // and how it ended, and none of its text. A person's, a peer's, a trigger's. `turn.start` is not told where its
   // text comes from, and `prompt.submit` is.
   let pasted: ReturnType<typeof taskNotice>
+  // The working time of the last answer that ended in this session: the next one's best neighbour.
+  let previousMs: number | undefined
   // When the person's message came, for how long the answer took: kept under one key, for the answer's row.
   let askedAt: number | undefined
   // The row of that message, so its card can hold the response as well.
@@ -326,6 +328,9 @@ export const register: Register = (on, options) => {
         const run = newRun(askedAt, live.cwd)
         // How long the message is, as a number: log2 of its characters. The message itself is not kept.
         run.len = Math.round(Math.log2(1 + e.text.length))
+        // And what the session said as it was sent, numbers alone: the answer before here, the context, the message's shape.
+        const context = (await quietly(() => readBoard($)))?.context
+        run.cue = { ...(previousMs !== undefined ? { prev: Math.round(previousMs) } : {}), ...(typeof context === 'number' ? { ctx: Math.round(context) } : {}), ...shapeOf(e.text) }
         const usd = await usdNow($)
         if (usd !== undefined) run.usdAtStart = usd.usd
         live.run = run
@@ -469,6 +474,7 @@ export const register: Register = (on, options) => {
         live.learned = learnAll(live.history)
         live.ended = endedOf(record)
         live.last = run
+        previousMs = activeOf(record)
       } else if (run !== undefined && e.isAborted && now !== undefined && setup.answerPane && run.kindsFrom !== 'pending' && activeNow(run, now) >= 5_000) {
         // Interrupted: it took at least as long as it ran. Kept as such, so the forecast is not taught that such
         // answers end sooner than they do; never judged, and never shown as done.
