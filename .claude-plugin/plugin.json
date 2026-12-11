@@ -1,6 +1,6 @@
 {
   "name": "lot-map-logs",
-  "version": "0.16.0-logs.3",
+  "version": "0.17.0-logs.1",
   "description": "A fork of lot-map: the live map beside the chat, with progress for every call, a scrolling work log and a card of what each call carried",
   "author": {
     "name": "dgda, from lot-map by Aleksei Volodin",
@@ -152,6 +152,18 @@
       "title": "Pipelines",
       "default": [],
       "description": "Commands you run as pipelines, as the answer progress pane names them (make release, npm run deploy), so an answer that runs one is estimated from that command's past runs, stage by stage. Skills and workflows count as pipelines without being listed."
+    },
+    "answerBand": {
+      "type": "boolean",
+      "title": "Answer progress above the prompt",
+      "default": true,
+      "description": "While an answer runs, one line above the prompt says what it is, the time left, when it should be done, a small bar and what it has cost, so it shows with the pane closed. Nothing at rest."
+    },
+    "answerNotify": {
+      "type": "boolean",
+      "title": "Notify when an answer is ready or waits on you",
+      "default": true,
+      "description": "A notification through your own notification settings, Focus included, when an answer that worked a minute or more is ready, and when Claude has waited on you for 20 seconds. Only once you have left the session: one that sees you back first is dropped."
     },
     "todoFirst": {
       "type": "boolean",

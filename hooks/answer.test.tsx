@@ -146,7 +146,7 @@ test('an estimate reads as a person reads it', () => {
   run.kindsFrom = 'haiku'
   const lines = answerLines(run, undefined, { state: 'estimate', activeMs: 60_000, elapsedMs: 70_000, loMs: 120_000, hiMs: 240_000, todos: { done: 2, total: 5 }, basis: 'todos' }, learn([]), t)
   expect(lines.status).toBe('About 2–4 min left')
-  expect(lines.elapsed).toBe('1:10 elapsed')
+  expect(lines.elapsed).toMatch(/^1:10 elapsed · done around \d{1,2}[:.]\d{2}/)
   expect(lines.basis).toBe('2 of 5 todos · small fix + run/test · solo')
   // The bar is time: a fifth done, the band from 3/5 to the end.
   expect(Math.round(lines.bar.done * 100)).toBe(20)
@@ -239,7 +239,7 @@ test('an answer leaves a record of its kinds and times, and never the message or
   const history = e.kept.get('answerHistory') as AnswerRecord[]
   expect(history.length).toBe(1)
   // Labels and numbers: the message's length as log2 of its characters, and the todos' timeline as counts.
-  expect(history[0]).toEqual({ at: 1_090_000, kinds: ['fix', 'test'], project: SOLO, ms: 90_000, waitedMs: 0, steps: 0, todos: 2, subagents: 1, len: 6, cue: { cb: 0, pa: 0, mt: 0 }, tl: { s: [], t: [[0, 1, 2]] } })
+  expect(history[0]).toEqual({ at: 1_090_000, kinds: ['fix', 'test'], project: SOLO, ms: 90_000, waitedMs: 0, steps: 0, todos: 2, subagents: 1, len: 6, cue: { cb: 0, pa: 0, mt: 0 }, tl: { s: [], t: [[0, 1, 2]] }, split: { m: 0, t: 0, a: 0, w: 0, o: 90_000 } })
   const stored = JSON.stringify([...e.kept])
   expect(stored).not.toContain('hunter2')
   expect(stored).not.toContain('/work/solo')
@@ -570,7 +570,7 @@ test('past the first estimate the bar marks where it ended with a line, and the 
   // Inside the estimate: no line, nothing amber.
   const inside = answerLines(run, undefined, { state: 'estimate', activeMs: 90_000, elapsedMs: 90_000, loMs: 10_000, hiMs: 30_000, basis: 'todos' }, learn([]), t)
   expect(inside.bar.estimatedAt).toBeUndefined()
-  expect(inside.elapsed).toBe('1:30 elapsed')
+  expect(inside.elapsed).toMatch(/^1:30 elapsed · done around /)
   // Past the estimate it is striped as well as amber, so it reads without its color.
   expect(svg).toContain('patternTransform="rotate(45)"')
   // Done, longer than estimated: green to the line, the time past it still striped, in a muted amber: one meaning, over.

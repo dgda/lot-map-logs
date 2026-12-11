@@ -9,7 +9,7 @@ import { TASK_TOOLS, classify, clean, firstLine, keepNewest, memoryIds, setupFro
 import type { Setup } from './map'
 import { inputOf, keepDetail, textOf } from './details'
 import { DETAIL_PANE, LOG_PANE, ZOOMS, drawPane, forgetDetailPane, openLog } from './pane'
-import { SHELL_TOOLS, exitCodeOf, expectedMs, isOpenEnded, keptTimes, mergeTimes, remember, setProject, toolKey, usualHere, usualOf } from './progress'
+import { SHELL_TOOLS, clockOf, exitCodeOf, expectedMs, isOpenEnded, keptTimes, mergeTimes, remember, setProject, toolKey, usualHere, usualOf } from './progress'
 import { AFTER_MS } from './silk'
 import { readBoard } from './board'
 import { terminalMap } from './terminal'
@@ -17,9 +17,9 @@ import { activeNow, activeOf, endedOf, estimateOf, historyFor, isBehind, learnAl
 import { statsOf } from './backtest'
 import { SYNC_FILE, exportOf, importOf, mergeHistory, readSync, writeSync } from './sync'
 import type { Run, TodoStatus } from './answer'
-import { ANSWER_PANE, ENDED_SHOWN_MS, runningOf } from './answer-view'
+import { ANSWER_PANE, ENDED_SHOWN_MS, capitalized, drawAnswerBand, runningOf, splitOf } from './answer-view'
 import { LIMIT_SPARED, commandOf, kindsByWords, readByHaiku, todoMinutesByHaiku } from './kinds'
-import { limitsNow, spendMeter, usdNow } from './spend'
+import { limitsNow, spendMeter, usdNow, usdText } from './spend'
 
 const PANE = 'lot-map'
 /** How many subagents' names are kept for their rows. */
@@ -79,6 +79,8 @@ async function tabIsBusy($: EngineInterface, tab: string): Promise<boolean | und
 // `session.start` starts it again.
 let ticker: { cancel(): void } | undefined
 let ticks = 0
+// The options, for what the tick tells the person; set as the module registers.
+let tickSetup: Setup | undefined
 
 async function progressTick($: EngineInterface): Promise<void> {
   ticks += 1
@@ -91,7 +93,7 @@ async function progressTick($: EngineInterface): Promise<void> {
   )
   // An answer running keeps the pane moving too, between its calls and while it waits on the person.
   if (live.run !== undefined) {
-    await noteWaiting($, live.run, now)
+    if (tickSetup !== undefined) await noteWaiting($, live.run, now, tickSetup)
     noteFirstEstimate(live.run, estimateOf(live.run, now, live.learned, runningOf(b.entries, now, live.run.tasks)))
   }
   if (running.length === 0 && !isSaying && live.run === undefined) {
@@ -115,15 +117,31 @@ async function progressTick($: EngineInterface): Promise<void> {
  * Time the answer waits on the person, a permission prompt or a question, is no part of its working time. Read from
  * the session's state at each tick: a Claude Code that does not say it leaves the wait in the working time.
  */
-async function noteWaiting($: EngineInterface, run: Run, now: number): Promise<void> {
+export async function noteWaiting($: EngineInterface, run: Run, now: number, setup: Setup): Promise<void> {
   const info = await quietly(() => $.session.info())
   const status = (info as { state?: { status?: unknown } } | undefined)?.state?.status
   if (status === 'waiting' && run.waitingSince === undefined) run.waitingSince = now
   else if (status !== 'waiting' && status !== undefined && run.waitingSince !== undefined) {
     run.waitedMs += now - run.waitingSince
+    run.waits = [...run.waits, [run.waitingSince, now] as [number, number]].slice(-64)
     run.waitingSince = undefined
+    // The wait is over: a notification of it not yet seen is taken back.
+    if (run.isWaitTold === true) void quietly(() => $.ui.cancelNotify(WAIT_KEY))
+    run.isWaitTold = false
+  }
+  // Waiting on the person a while: told once, through their own notifications, and only if they have left.
+  if (setup.answerNotify && run.waitingSince !== undefined && run.isWaitTold !== true && now - run.waitingSince >= WAIT_TELL_MS) {
+    run.isWaitTold = true
+    const { t } = setup
+    void quietly(() => $.ui.notify(t.answer.waitingFor(run.folder || t.answer.title, clockOf(now - (run.waitingSince ?? now))), { title: t.answer.waitingTitle, key: WAIT_KEY, delayMs: 1_000, untilBack: true }))
   }
 }
+
+/** How long Claude waits on the person before they are told, and how long an answer works before its end is worth a notification. */
+const WAIT_TELL_MS = 20_000
+const READY_TELL_MS = 60_000
+const WAIT_KEY = 'answer-waiting'
+const READY_KEY = 'answer-ready'
 
 function watchProgress($: EngineInterface): void {
   if (ticker !== undefined) return
@@ -207,6 +225,7 @@ const TODO_FIRST = {
 
 export const register: Register = (on, options) => {
   const setup = setupFrom(options)
+  tickSetup = setup
   const { t } = setup
 
   // Calls a settings hook refused, so that the tool's own row reads as blocked and not as an error.
@@ -466,7 +485,10 @@ export const register: Register = (on, options) => {
       const usdEnd = run !== undefined ? (await usdNow($))?.usd : undefined
       const answerUsd = run?.usdAtStart !== undefined && usdEnd !== undefined ? Math.max(0, usdEnd - run.usdAtStart) : undefined
       if (run !== undefined && !e.isAborted && e.reason !== 'error' && now !== undefined && setup.answerPane) {
-        const record = recordOf(run, now, usdEnd)
+        // Where its time went, from the rows over its span, each moment counted once.
+        const waits = [...run.waits, ...(run.waitingSince !== undefined ? [[run.waitingSince, now] as [number, number]] : [])]
+        const split = await quietly(async () => splitOf((await readBoard($)).entries, run.startedAt, now, waits))
+        const record = recordOf(run, now, usdEnd, false, split)
         const drop = live.reopened !== undefined ? [live.reopened] : []
         live.reopened = undefined
         // Saved into the history every session shares, merged with what the others saved meanwhile.
@@ -475,6 +497,12 @@ export const register: Register = (on, options) => {
         live.ended = endedOf(record)
         live.last = run
         previousMs = activeOf(record)
+        // A long answer is ready: told through the person's own notifications, only if they have left the session.
+        if (setup.answerNotify && activeOf(record) >= READY_TELL_MS) {
+          const what = run.pipeline !== undefined ? run.pipeline.replace(/^skill:/, '/') : run.folder
+          const body = [capitalized(t.answer.doneIn(clockOf(record.ms))), what, ...(record.usd !== undefined ? [usdText(record.usd)] : [])].filter(Boolean).join(' · ')
+          void quietly(() => $.ui.notify(body, { title: t.answer.readyTitle, key: READY_KEY, delayMs: 1_500, untilBack: true }))
+        }
       } else if (run !== undefined && e.isAborted && now !== undefined && setup.answerPane && run.kindsFrom !== 'pending' && activeNow(run, now) >= 5_000) {
         // Interrupted: it took at least as long as it ran. Kept as such, so the forecast is not taught that such
         // answers end sooner than they do; never judged, and never shown as done.
@@ -693,6 +721,13 @@ export const register: Register = (on, options) => {
   on('ui.close', { id: DETAIL_PANE }, ($, e, next) => (forgetDetailPane($), next(e)))
   if (setup.answerPane) {
     on('ui.render', { component: 'Pane', requestId: ANSWER_PANE }, ($, e) => drawPane($, e, setup, above, 'answer'))
+    // With `answerBand`, a line above the prompt while an answer runs; none at rest, so the prompt stays as it was.
+    if (setup.answerBand) {
+      on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+        const drawn = await quietly(async () => drawAnswerBand($, e, setup, (await readBoard($)).entries, await $.clock.now()))
+        return drawn ?? next(e)
+      })
+    }
     on('command.run', { command: 'lot-map-progress' }, async $ => {
       const opened = await $.ui.open({ ...answerPane, focus: true })
       return { text: opened.isPlaced ? t.answer.title : t.cannotOpen(String(opened.reason)) }

@@ -61,6 +61,10 @@ export type Setup = {
   answerKinds: 'haiku' | 'words'
   /** Commands and skills the person runs as pipelines, by their key (`make release`, `npm run deploy`) or a skill's name. */
   pipelines: readonly string[]
+  /** One line above the prompt while an answer runs: what it is, the time left, when it should be done, a bar and its cost. */
+  answerBand: boolean
+  /** A notification, through your own notification settings, when a long answer is ready or Claude waits on you, and only once you have left the session. */
+  answerNotify: boolean
   /** Adds one line to Claude's system prompt asking it to write its todo list before multi-step work: the estimate's best signal. Off unless set. */
   todoFirst: boolean
   /** Sends a todo list's titles to Haiku once, when it first appears, for the minutes it says are left. Off unless set. */
@@ -145,6 +149,8 @@ export function setupFrom(options: Readonly<Record<string, unknown>> = {}): Setu
     answerPane: flag(options.answerPane, true),
     answerKinds: options.answerKinds === 'words' ? 'words' : 'haiku',
     pipelines: list(options.pipelines).map(x => clean(x, 64)).filter(x => x !== '').slice(0, 64),
+    answerBand: flag(options.answerBand, true),
+    answerNotify: flag(options.answerNotify, true),
     todoFirst: flag(options.todoFirst, false),
     todoEstimate: flag(options.todoEstimate, false),
     contextWindow: options.contextWindow === 'compaction' ? 'compaction' : 'model',

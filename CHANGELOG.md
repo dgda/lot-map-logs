@@ -2,6 +2,14 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.17.0-logs.1 (2026-12-11)
+
+- **When it should be done**: the answer progress head says the time of day an answer should be done by, as Maps says when you arrive: `1:30 elapsed · done around 2:45 PM`.
+- **Above the prompt**: while an answer runs, one line above the prompt with what it is, the time left, when it should be done, a small bar and its cost, as a Live Activity is; nothing at rest. `answerBand`, on by default.
+- **Notifications**: a long answer that is ready (a minute or more), and Claude waiting on you 20 seconds, are told through your own notification settings, Focus included, only once you have left the session; a wait that ends takes its notification back. `answerNotify`, on by default.
+- **Today**: at rest, a chart of today's work by the hour across every session, the answers, their working time and cost, and the last seven days against the seven before.
+- **Where the time went**: a finished answer's time split into model, tools, subagents, waiting and the rest, as a thin bar and a line, kept in its record as numbers.
+
 ## 0.16.0-logs.3 (2026-12-11)
 
 Reviewed against Apple's Human Interface Guidelines (accessibility, color, progress indicators, motion, writing, buttons):

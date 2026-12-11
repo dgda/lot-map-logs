@@ -21,7 +21,7 @@ const OWN = {
   light: { ok: '#2e7d4f', deep: '#1d5535', track: '#e8e3d8', stop: '#8b909a', late: '#b5611a', lateDone: '#c98a4f', bar: '#9a5f17' },
 } as const
 
-type Ink = { gold: string; ok: string; deep: string; red: string; late: string; lateDone: string; bar: string; track: string; text: string; sub: string; faint: string; stop: string }
+type Ink = { gold: string; ok: string; deep: string; red: string; late: string; lateDone: string; bar: string; track: string; text: string; sub: string; faint: string; stop: string; mem: string }
 
 /** The colors in the dark palette (or the light one when the theme says light), the person's own colors kept. */
 export function inkOf(setup: Pick<Setup, 'theme' | 'colors'>): Ink {
@@ -30,7 +30,7 @@ export function inkOf(setup: Pick<Setup, 'theme' | 'colors'>): Ink {
   const own = isLight ? OWN.light : OWN.dark
   // A person's own accent fills the bars as it is; otherwise the bar's own fill, legible on its track in both appearances.
   const bar = setup.colors?.accent ?? own.bar
-  return { gold: c.accent, ok: own.ok, deep: own.deep, red: c.red, late: own.late, lateDone: own.lateDone, bar, track: own.track, text: c.bone, sub: c.ash, faint: c.dim, stop: own.stop }
+  return { gold: c.accent, ok: own.ok, deep: own.deep, red: c.red, late: own.late, lateDone: own.lateDone, bar, track: own.track, text: c.bone, sub: c.ash, faint: c.dim, stop: own.stop, mem: c.mem }
 }
 
 /** With the theme on `auto`, the rules that repaint the dark drawing where the surface around it is light. */

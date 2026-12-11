@@ -54,7 +54,12 @@ export type AnswerRecord = {
   v?: 2
   /** Haiku's reading of the todo list, with `todoEstimate`: at what working time, and the minutes it said were left. */
   te?: [number, number]
+  /** Where its time went, in ms: model steps, tools, subagents, waiting on the person, and the rest. */
+  split?: Split
 }
+
+/** Where an answer's time went: each moment counted once, the first of waiting, a subagent, a tool and a model step that held it. */
+export type Split = { m: number; t: number; a: number; w: number; o: number }
 
 export const HISTORY_KEY = 'answerHistory'
 /** Records kept, newest last: some 1 MB of the store's 4 MiB at most, timelines included. */
@@ -107,6 +112,7 @@ export function recordFrom(v: unknown): AnswerRecord | undefined {
   const scope = scopeFrom(r.f)
   const cue = cueFrom(r.cue)
   const tl = timelineFrom(r.tl)
+  const split = splitFrom(r.split)
   const te = Array.isArray(r.te) && r.te.length === 2 && count(r.te[0]) !== undefined && count(r.te[1]) !== undefined ? ([r.te[0], r.te[1]] as [number, number]) : undefined
   return {
     at,
@@ -130,7 +136,16 @@ export function recordFrom(v: unknown): AnswerRecord | undefined {
     ...(r.cens === true ? { cens: true as const } : {}),
     ...(r.v === 2 ? { v: 2 as const } : {}),
     ...(te !== undefined ? { te } : {}),
+    ...(split !== undefined ? { split } : {}),
   }
+}
+
+function splitFrom(v: unknown): Split | undefined {
+  if (v === null || typeof v !== 'object') return undefined
+  const r = v as Record<string, unknown>
+  const ms = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) && x >= 0 && x <= 7 * 86_400_000 ? Math.round(x) : 0)
+  const out = { m: ms(r.m), t: ms(r.t), a: ms(r.a), w: ms(r.w), o: ms(r.o) }
+  return out.m + out.t + out.a + out.w + out.o > 0 ? out : undefined
 }
 
 /** Haiku's reading of a message's size, read back: numbers in their ranges, anything else dropped. */
@@ -527,11 +542,15 @@ export type Run = {
   /** The range last shown, as the working time it ends at, for a drawing that does not jump; and the bar's fill, which never goes back. */
   shown?: { lo: number; hi: number; at: number; state: string }
   barDone?: number
+  /** When it waited on the person, each wait's start and end, for where its time went. */
+  waits: [number, number][]
+  /** Whether the person was told it waits on them, this wait. */
+  isWaitTold?: boolean
 }
 
 export function newRun(startedAt: number, cwd: string): Run {
   const folder = cwd.split(/[\\/]/).filter(Boolean).pop() ?? ''
-  return { startedAt, project: projectOf(cwd), folder: folder.slice(0, 40), kinds: ['other'], kindsFrom: 'pending', waitedMs: 0, steps: 0, todos: new Map(), doneAt: [], subagents: 0, stages: [], tasks: [], stepAt: [], todoAt: [] }
+  return { startedAt, project: projectOf(cwd), folder: folder.slice(0, 40), kinds: ['other'], kindsFrom: 'pending', waitedMs: 0, steps: 0, todos: new Map(), doneAt: [], subagents: 0, stages: [], tasks: [], stepAt: [], todoAt: [], waits: [] }
 }
 
 /** Working time so far: from the message, less what was spent waiting on the person, a wait still going included. */
@@ -779,7 +798,7 @@ export function smoothed(run: Run, est: Estimate, now: number): Estimate {
 }
 
 /** The record an answer that ran to its end leaves. */
-export function recordOf(run: Run, now: number, usdNow?: number, isInterrupted = false): AnswerRecord {
+export function recordOf(run: Run, now: number, usdNow?: number, isInterrupted = false, split?: Split): AnswerRecord {
   const usd = usdNow !== undefined && run.usdAtStart !== undefined ? Math.max(0, usdNow - run.usdAtStart) : undefined
   const waitedMs = run.waitedMs + (run.waitingSince !== undefined ? now - run.waitingSince : 0)
   const ms = Math.max(1, now - run.startedAt)
@@ -807,11 +826,12 @@ export function recordOf(run: Run, now: number, usdNow?: number, isInterrupted =
     ...(isInterrupted ? { cens: true as const } : {}),
     ...(run.isForecast === true && run.est !== undefined ? { v: 2 as const } : {}),
     ...(run.te !== undefined ? { te: [Math.round(run.te[0]), run.te[1]] as [number, number] } : {}),
+    ...(split !== undefined ? { split } : {}),
   }
 }
 
 /** How an answer ended, for the pane until the next message: its time and cost, and the first estimate beside them. */
-export type Ended = { tookMs: number; activeMs: number; est?: [number, number]; isHit?: boolean; usd?: number }
+export type Ended = { tookMs: number; activeMs: number; est?: [number, number]; isHit?: boolean; usd?: number; split?: Split }
 
 export function endedOf(record: AnswerRecord): Ended {
   const activeMs = activeOf(record)
@@ -822,6 +842,7 @@ export function endedOf(record: AnswerRecord): Ended {
     ...(record.est !== undefined ? { est: record.est } : {}),
     ...(record.est !== undefined && record.v === 2 ? { isHit: activeMs >= record.est[0] && activeMs <= record.est[1] } : mid !== undefined ? { isHit: Math.abs(activeMs - mid) <= HIT_WITHIN * mid } : {}),
     ...(record.usd !== undefined ? { usd: record.usd } : {}),
+    ...(record.split !== undefined ? { split: record.split } : {}),
   }
 }
 

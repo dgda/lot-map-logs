@@ -6,7 +6,8 @@ import type { EngineInterface, RenderElement, RenderInputOf, RenderSurface } fro
 import type { Entry } from '../types'
 import { estimateOf, live, noteFirstEstimate, smoothed } from './answer'
 import { COVERAGE } from './forecast'
-import type { AnswerRecord, Ended, Estimate, Kind, Learned, Run, Running } from './answer'
+import { activeOf } from './answer'
+import type { AnswerRecord, Ended, Estimate, Kind, Learned, Run, Running, Split } from './answer'
 import type { Setup } from './map'
 import { MOST, barOf, clockOf, progressText } from './progress'
 import { contrastOf, glideOf, idOf, inkOf, progressFor, ribbonAlt, rowRibbon, rulesOf, stripesOf } from './silk'
@@ -31,6 +32,7 @@ const WAITS = new Set(['tool:Monitor', 'tool:BashOutput', 'tool:TaskOutput', 'to
 const TERMINAL_TASK = 'terminal:'
 
 type PaneInput = { [P in RenderSurface]: RenderInputOf<'Pane', P> }[RenderSurface]
+type BandInput = { [P in RenderSurface]: RenderInputOf<'AbovePrompt', P> }[RenderSurface]
 
 /** A span of time as an estimate says it: `40 s`, `3 min`, `1 h 05 min`. Rounded, since it is an estimate. */
 export function spanOf(ms: number): string {
@@ -239,6 +241,15 @@ export function recentOf(history: readonly AnswerRecord[], now: number): NonNull
   return { ...(last !== undefined ? { last } : {}), today: today.length, todayUsd: today.reduce((sum, r) => sum + (r.usd ?? 0), 0) }
 }
 
+/** A time of day on the machine's own clock and in its own way: `2:45 PM`, `14:45`. */
+export function clockTimeOf(ms: number): string {
+  try {
+    return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(ms))
+  } catch {
+    return new Date(ms).toISOString().slice(11, 16)
+  }
+}
+
 /** A line's first letter capitalized, as every line of the head starts: `About 3–5 min left`, `Done in 1:30`. */
 export const capitalized = (text: string): string => (text === '' ? text : text.charAt(0).toLocaleUpperCase() + text.slice(1))
 
@@ -330,7 +341,10 @@ function linesOf(run: Run | undefined, ended: Ended | undefined, est: Estimate |
         : { done: 0, from: 0, to: 0, tone: est.state === 'waiting' ? ('wait' as const) : ('none' as const) }
   if (bar.tone === 'run' || bar.tone === 'wait') run.barDone = bar.done
   const elapsed = t.answer.elapsed(clockOf(est.elapsedMs))
-  return { status, elapsed: isOver ? `${elapsed} · ${t.answer.over(spanOf(est.activeMs - estimateEnd))}` : elapsed, basis, accuracy, cost, limit, isLimitHigh, bar }
+  // When it should be done, on the clock, as Maps says when you arrive: from the middle of what is left.
+  const mid = est.midMs ?? (est.loMs !== undefined && est.hiMs !== undefined ? Math.sqrt(Math.max(1, est.loMs) * Math.max(1, est.hiMs)) : undefined)
+  const around = est.state === 'estimate' && mid !== undefined && !isOver ? ` · ${t.answer.endsAround(clockTimeOf(run.startedAt + est.elapsedMs + mid))}` : ''
+  return { status, elapsed: isOver ? `${elapsed} · ${t.answer.over(spanOf(est.activeMs - estimateEnd))}` : `${elapsed}${around}`, basis, accuracy, cost, limit, isLimitHigh, bar }
 }
 
 const AW = 400
@@ -456,8 +470,213 @@ export async function drawAnswerHead($: EngineInterface, e: PaneInput, setup: Se
       </Box>,
     )
   }
+  // With nothing running: where the last answer's time went, and today's work across every session.
+  if (run === undefined) {
+    const split = live.ended?.split
+    if (split !== undefined) head.push(...drawSplit($, e, setup, split, t))
+    head.push(...drawToday($, e, setup, todayOf(live.history, now), t))
+  }
   head.push(...drawWork($, e, setup, entries, now, column, (run ?? live.last)?.folder ?? live.cwd.split(/[\\/]/).filter(Boolean).pop() ?? ''))
   return head
+}
+
+// ---- where an answer's time went -----------------------------------------------------------------
+
+/**
+ * Where an answer's time went, from the board's rows over its span: each moment counted once, to the first that held
+ * it of waiting on the person, a subagent, a tool and a model step; the rest is Claude Code's own time between them.
+ */
+export function splitOf(entries: readonly Entry[], from: number, to: number, waits: readonly [number, number][]): Split {
+  const span = (x: Entry): [number, number] => [Math.max(from, x.startedAt), Math.min(to, x.endedAt ?? to)]
+  const inside = entries.filter(x => x.startedAt < to && (x.endedAt ?? to) > from && x.station !== 'you')
+  const agents = inside.filter(x => x.station === 'agents' && x.from === 'core').map(span)
+  const tools = inside.filter(x => x.station !== 'model' && x.station !== 'agents' && x.from === 'core' && x.task === undefined).map(span)
+  const steps = inside.filter(x => x.station === 'model' && x.from === 'core').map(span)
+  const out: Split = { m: 0, t: 0, a: 0, w: 0, o: 0 }
+  const STEP = Math.max(100, Math.ceil((to - from) / 20_000))
+  const holds = (list: readonly [number, number][], t: number): boolean => list.some(([a, b]) => t >= a && t < b)
+  for (let t = from; t < to; t += STEP) {
+    const d = Math.min(STEP, to - t)
+    if (holds(waits, t)) out.w += d
+    else if (holds(agents, t)) out.a += d
+    else if (holds(tools, t)) out.t += d
+    else if (holds(steps, t)) out.m += d
+    else out.o += d
+  }
+  return { m: Math.round(out.m), t: Math.round(out.t), a: Math.round(out.a), w: Math.round(out.w), o: Math.round(out.o) }
+}
+
+/** The split as a thin stacked bar and its legend: model, tools, subagents, waiting and the rest, each with its time. */
+function drawSplit($: EngineInterface, e: PaneInput, setup: Setup, split: Split, t: Strings): RenderElement[] {
+  const { Box, Text } = $.ui.resolve(e)
+  const parts = [
+    { key: 'm', ms: split.m, label: t.answer.splitModel },
+    { key: 't', ms: split.t, label: t.answer.splitTools },
+    { key: 'a', ms: split.a, label: t.answer.splitAgents },
+    { key: 'w', ms: split.w, label: t.answer.splitWaiting },
+    { key: 'o', ms: split.o, label: t.answer.splitOther },
+  ].filter(p => p.ms >= 1_000)
+  const whole = parts.reduce((s, p) => s + p.ms, 0)
+  if (whole <= 0) return []
+  const legend = parts.map(p => `${p.label} ${clockOf(p.ms)}`).join(' · ')
+  const out: RenderElement[] = []
+  if (e.surface !== 'terminal') {
+    const { Svg } = $.ui.resolve(e)
+    out.push(
+      <Box key="answer-split-bar" flexDirection="column" marginTop={1}>
+        <Svg source={splitBar(parts, whole, setup)} alt={legend} />
+      </Box>,
+    )
+  }
+  out.push(
+    <Text key="answer-split" dimColor size="footnote" tabular wrap="truncate-end">
+      {legend}
+    </Text>,
+  )
+  return out
+}
+
+/** The split's bar: one segment per part in the legend's order, a gap between them, each in its own ink. */
+export function splitBar(parts: readonly { key: string; ms: number }[], whole: number, setup: Pick<Setup, 'theme' | 'colors' | 'motion'>): string {
+  const k = inkOf(setup)
+  const W = 400
+  const H = 6
+  // Waiting is grey, as the bar is while it waits on you, and striped, so it is told from the subagents' grey by its shape.
+  const waiting = stripesOf(k.sub)
+  const ink: Record<string, string> = { m: k.bar, t: k.mem, a: k.faint, w: `url(#${waiting.id})`, o: k.track }
+  const gap = 2
+  let x = 0
+  let body = `<defs>${waiting.def}</defs>`
+  for (const p of parts) {
+    const w = Math.max(2, (W - gap * (parts.length - 1)) * (p.ms / whole))
+    body += `<rect x="${(Math.round(x * 10) / 10).toString()}" y="0" width="${(Math.round(w * 10) / 10).toString()}" height="${H}" rx="${H / 2}" fill="${ink[p.key] ?? k.track}"/>`
+    x += w + gap
+  }
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" preserveAspectRatio="none">${rulesOf(setup)}${body}</svg>`
+}
+
+// ---- today -----------------------------------------------------------------------------------------
+
+/** Today's answers across every session on this machine, by the hour they ended, and the last seven days against the seven before. */
+export type Today = { answers: number; workMs: number; usd: number; hours: number[]; hour: number; weekMs: number; weekBeforeMs: number }
+
+export function todayOf(history: readonly AnswerRecord[], now: number): Today {
+  const day = new Date(now).toDateString()
+  const hours = new Array<number>(24).fill(0)
+  let answers = 0
+  let workMs = 0
+  let usd = 0
+  let weekMs = 0
+  let weekBeforeMs = 0
+  for (const r of history) {
+    if (r.cens === true) continue
+    const work = activeOf(r)
+    const age = now - r.at
+    if (age >= 0 && age < 7 * 86_400_000) weekMs += work
+    else if (age >= 7 * 86_400_000 && age < 14 * 86_400_000) weekBeforeMs += work
+    if (new Date(r.at).toDateString() !== day) continue
+    answers += 1
+    workMs += work
+    usd += r.usd ?? 0
+    const h = new Date(r.at).getHours()
+    hours[h] = (hours[h] ?? 0) + work
+  }
+  return { answers, workMs, usd, hours, hour: new Date(now).getHours(), weekMs, weekBeforeMs }
+}
+
+/** Today's work as a chart of the hours, the hour now marked, and two lines of what it adds up to. */
+function drawToday($: EngineInterface, e: PaneInput, setup: Setup, today: Today, t: Strings): RenderElement[] {
+  const { Box, Text } = $.ui.resolve(e)
+  const work = today.workMs > 0 ? spanOf(today.workMs) : spanOf(0)
+  const lines = [
+    t.answer.todayWork(today.answers, work, usdText(today.usd)),
+    ...(today.weekMs > 0 || today.weekBeforeMs > 0 ? [t.answer.week(spanOf(today.weekMs), spanOf(today.weekBeforeMs))] : []),
+  ]
+  const out: RenderElement[] = [
+    <Text key="answer-today-title" weight="semibold" size="caption" wrap="truncate-end">
+      {capitalized(t.answer.todayTitle)}
+    </Text>,
+  ]
+  if (e.surface !== 'terminal' && today.answers > 0) {
+    const { Svg } = $.ui.resolve(e)
+    out.push(<Svg key="answer-today-chart" source={todayChart(today, setup)} alt={`${lines.join('. ')}`} />)
+  }
+  lines.forEach((line, i) =>
+    out.push(
+      <Text key={`answer-today-${i}`} dimColor size="footnote" tabular wrap="truncate-end">
+        {line}
+      </Text>,
+    ),
+  )
+  return [
+    <Box key="answer-today" flexDirection="column" marginTop={1}>
+      {out}
+    </Box>,
+  ]
+}
+
+/** Twenty-four bars, one per hour of today, as tall as the work that ended in it; the hour now outlined; 0, 6, 12 and 18 marked. */
+export function todayChart(today: Today, setup: Pick<Setup, 'theme' | 'colors' | 'motion'>): string {
+  const k = inkOf(setup)
+  const W = 400
+  const H = 44
+  const top = 2
+  const base = 32
+  const most = Math.max(60_000, ...today.hours)
+  const slot = W / 24
+  const n1 = (v: number): string => (Math.round(v * 10) / 10).toString()
+  let body = `<rect x="0" y="${base}" width="${W}" height="1" fill="${k.track}"/>`
+  today.hours.forEach((ms, h) => {
+    const x = h * slot + 1.5
+    const w = slot - 3
+    const height = ms > 0 ? Math.max(2, ((base - top) * ms) / most) : 0
+    if (height > 0) body += `<rect x="${n1(x)}" y="${n1(base - height)}" width="${n1(w)}" height="${n1(height)}" rx="1.5" fill="${h === today.hour ? k.bar : k.sub}"/>`
+    if (h === today.hour) body += `<rect x="${n1(x - 1)}" y="${top - 1}" width="${n1(w + 2)}" height="${n1(base - top + 2)}" rx="2" fill="none" stroke="${k.bar}" stroke-width="1"/>`
+    if (h % 6 === 0) body += `<text x="${n1(x)}" y="${H - 2}" font-family="-apple-system, system-ui, sans-serif" font-size="9" fill="${k.sub}">${hourLabel(h)}</text>`
+  })
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${rulesOf(setup)}${body}</svg>`
+}
+
+function hourLabel(h: number): string {
+  try {
+    return new Intl.DateTimeFormat(undefined, { hour: 'numeric' }).format(new Date(2000, 0, 1, h))
+  } catch {
+    return String(h)
+  }
+}
+
+// ---- above the prompt ----------------------------------------------------------------------------
+
+/**
+ * One line above the prompt while an answer runs, as a Live Activity is: what it is, the time left and when it
+ * should be done, a small bar, and what it has cost. Nothing at rest, and nothing while a survey takes the place.
+ */
+export async function drawAnswerBand($: EngineInterface, e: BandInput, setup: Setup, entries: readonly Entry[], now: number): Promise<RenderElement | undefined> {
+  const run = live.run
+  if (run === undefined || (e.props as { hasSurvey?: boolean }).hasSurvey === true) return undefined
+  const { t } = setup
+  const { Box, Text } = $.ui.resolve(e)
+  const raw = estimateOf(run, now, live.learned, runningOf(entries, now, run.tasks))
+  const est = smoothed(run, raw, now)
+  const usd = await usdNow($)
+  const lines = answerLines(run, undefined, est, live.learned, t, { ...(usd !== undefined ? { usd: usd.usd, isUnknownPrice: usd.isUnknownPrice } : {}) })
+  const what = run.kindsFrom === 'pending' ? '' : run.pipeline !== undefined ? pipelineText(run.pipeline) : kindsText(run.kinds, t)
+  const soFar = usd !== undefined && run.usdAtStart !== undefined ? usdText(Math.max(0, usd.usd - run.usdAtStart)) : ''
+  const around = /· (.*)$/.exec(lines.elapsed)?.[1] ?? lines.elapsed
+  const text = [what !== '' ? capitalized(what) : '', lines.status, around, soFar].filter(Boolean).join(' · ')
+  const isTerminal = e.surface === 'terminal'
+  const source = isTerminal ? '' : answerBar(lines.bar, setup, 'band')
+  const { Svg } = isTerminal ? { Svg: undefined } : $.ui.resolve(e)
+  return (
+    <Box key="answer-band" flexDirection="row" gap={1} alignItems="center">
+      <Box flexShrink={1} minWidth={0}>
+        <Text dimColor wrap="truncate-end">
+          {text}
+        </Text>
+      </Box>
+      {Svg !== undefined && source !== '' ? [<Box key="answer-band-bar" width={96} flexShrink={0}><Svg source={source} alt={lines.status} width={96} height={6} /></Box>] : isTerminal && lines.bar.tone !== 'none' ? [<Text key="answer-band-bar" mono dimColor>{barOf(lines.bar.done, 10)}</Text>] : []}
+    </Box>
+  )
 }
 
 /**
