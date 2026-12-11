@@ -673,7 +673,8 @@ test('an answer that replied while its tasks still run is not judged yet: it say
   const replied = answerLines(undefined, ended, undefined, learn([]), t, { pending: 2 })
   expect(replied.status).toBe('Replied in 0:12')
   expect(replied.basis).toBe('2 background tasks running')
-  expect(replied.bar.tone).toBe('wait')
+  // With only a count of what it waits on, no end can be given: the bar is indeterminate, never full.
+  expect(replied.bar.tone).toBe('none')
   // Once they reported back with no follow-up, it is judged as before.
   const done = answerLines(undefined, ended, undefined, learn([]), t, { pending: 0 })
   expect(done.status).toBe('Done in 0:12')
@@ -787,7 +788,8 @@ test('"run the tests and tell me" is one answer: a background task of the last a
   await $.turn.complete({ answer: 'started', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
   expect((e.kept.get('answerHistory') as AnswerRecord[]).length).toBe(1)
   let ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Text', text: /^1 background task running$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Replied in 0:12$/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /^Waiting for “Run the tests” · first run, learning its time$/ })).toBeDefined()
   await ui.unmount()
   e.at(1_080_000)
   await $.turn.start({ text: `<task-notification>\n<task-id>bg9</task-id>\n<status>completed</status>\n<summary>done</summary>\n</task-notification>`, turnId: 't2' } as never)

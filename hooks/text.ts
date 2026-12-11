@@ -139,6 +139,11 @@ export type Strings = {
     readyTitle: string
     waitingTitle: string
     waitingFor: (folder: string, d: string) => string
+    /** After the reply: what the answer still waits on, and what of it runs on without being waited on. */
+    waitingOn: (label: string) => string
+    waitingOnMany: (n: number) => string
+    stillRunning: (label: string) => string
+    stillRunningMany: (n: number) => string
     /** How the forecast's ranges held: of how many answers, and the share they aim at. */
     held: (percent: number, n: number, aim: number) => string
     /** What `/lot-map-stats`, `/lot-map-export` and `/lot-map-import` say. */
@@ -297,6 +302,10 @@ const en: Strings = {
     readyTitle: 'Answer ready',
     waitingTitle: 'Claude is waiting for you',
     waitingFor: (folder, d) => `${folder} · waiting ${d}`,
+    waitingOn: label => `waiting for “${label}”`,
+    waitingOnMany: n => `waiting for ${n} background tasks`,
+    stillRunning: label => `“${label}” still running`,
+    stillRunningMany: n => `${n} tasks still running`,
     held: (percent, n) => `Right ${Math.round(percent / 10)} times in 10 · ${n} answers`,
     statsCommand: 'Show how accurate the answer progress estimates are',
     exportCommand: 'Write the answer history to lot-map-history.json in this folder',
@@ -453,6 +462,10 @@ const ru: Strings = {
     readyTitle: 'Ответ готов',
     waitingTitle: 'Claude ждёт вас',
     waitingFor: (folder, d) => `${folder} · ждёт ${d}`,
+    waitingOn: label => `ожидание «${label}»`,
+    waitingOnMany: n => `ожидание фоновых задач: ${n}`,
+    stillRunning: label => `«${label}» ещё работает`,
+    stillRunningMany: n => `ещё работают задачи: ${n}`,
     held: (percent, n) => `Верно ${Math.round(percent / 10)} из 10 · ответов: ${n}`,
     statsCommand: 'Показать точность оценок хода ответа',
     exportCommand: 'Записать историю ответов в lot-map-history.json в этой папке',
@@ -609,6 +622,10 @@ const es: Strings = {
     readyTitle: 'Respuesta lista',
     waitingTitle: 'Claude te está esperando',
     waitingFor: (folder, d) => `${folder} · esperando ${d}`,
+    waitingOn: label => `esperando a «${label}»`,
+    waitingOnMany: n => `esperando ${n} tareas en segundo plano`,
+    stillRunning: label => `«${label}» sigue en marcha`,
+    stillRunningMany: n => `${n} tareas siguen en marcha`,
     held: (percent, n) => `Acierta ${Math.round(percent / 10)} de cada 10 · ${n} respuestas`,
     statsCommand: 'Mostrar la precisión de las estimaciones del progreso',
     exportCommand: 'Escribir el historial de respuestas en lot-map-history.json en esta carpeta',
@@ -765,6 +782,10 @@ const fr: Strings = {
     readyTitle: 'Réponse prête',
     waitingTitle: 'Claude vous attend',
     waitingFor: (folder, d) => `${folder} · attend depuis ${d}`,
+    waitingOn: label => `en attente de « ${label} »`,
+    waitingOnMany: n => `en attente de ${n} tâches en arrière-plan`,
+    stillRunning: label => `« ${label} » tourne encore`,
+    stillRunningMany: n => `${n} tâches tournent encore`,
     held: (percent, n) => `Juste ${Math.round(percent / 10)} fois sur 10 · ${n} réponses`,
     statsCommand: 'Afficher la précision des estimations de la progression',
     exportCommand: 'Écrire l’historique des réponses dans lot-map-history.json dans ce dossier',
@@ -921,6 +942,10 @@ const de: Strings = {
     readyTitle: 'Antwort fertig',
     waitingTitle: 'Claude wartet auf dich',
     waitingFor: (folder, d) => `${folder} · wartet seit ${d}`,
+    waitingOn: label => `wartet auf „${label}“`,
+    waitingOnMany: n => `wartet auf ${n} Hintergrundaufgaben`,
+    stillRunning: label => `„${label}“ läuft noch`,
+    stillRunningMany: n => `${n} Aufgaben laufen noch`,
     held: (percent, n) => `${Math.round(percent / 10)} von 10 richtig · ${n} Antworten`,
     statsCommand: 'Zeigen, wie genau die Schätzungen des Antwortfortschritts sind',
     exportCommand: 'Den Antwortverlauf in lot-map-history.json in diesem Ordner schreiben',
@@ -1077,6 +1102,10 @@ const it: Strings = {
     readyTitle: 'Risposta pronta',
     waitingTitle: 'Claude ti sta aspettando',
     waitingFor: (folder, d) => `${folder} · in attesa da ${d}`,
+    waitingOn: label => `in attesa di «${label}»`,
+    waitingOnMany: n => `in attesa di ${n} attività in background`,
+    stillRunning: label => `«${label}» è ancora in corso`,
+    stillRunningMany: n => `${n} attività ancora in corso`,
     held: (percent, n) => `Giusta ${Math.round(percent / 10)} volte su 10 · ${n} risposte`,
     statsCommand: 'Mostra quanto sono precise le stime di avanzamento',
     exportCommand: 'Scrivi la cronologia delle risposte in lot-map-history.json in questa cartella',
@@ -1234,6 +1263,10 @@ const pt: Strings = {
     readyTitle: 'Resposta pronta',
     waitingTitle: 'O Claude está à sua espera',
     waitingFor: (folder, d) => `${folder} · à espera há ${d}`,
+    waitingOn: label => `à espera de «${label}»`,
+    waitingOnMany: n => `à espera de ${n} tarefas em segundo plano`,
+    stillRunning: label => `«${label}» ainda em curso`,
+    stillRunningMany: n => `${n} tarefas ainda em curso`,
     held: (percent, n) => `Acerta ${Math.round(percent / 10)} em 10 · ${n} respostas`,
     statsCommand: 'Mostrar a precisão das estimativas de progresso',
     exportCommand: 'Escrever o histórico de respostas em lot-map-history.json nesta pasta',
@@ -1394,6 +1427,10 @@ const vi: Strings = {
     readyTitle: 'Đã có câu trả lời',
     waitingTitle: 'Claude đang chờ bạn',
     waitingFor: (folder, d) => `${folder} · đang chờ ${d}`,
+    waitingOn: label => `đang chờ “${label}”`,
+    waitingOnMany: n => `đang chờ ${n} việc chạy nền`,
+    stillRunning: label => `“${label}” vẫn đang chạy`,
+    stillRunningMany: n => `${n} việc vẫn đang chạy`,
     held: (percent, n) => `Đúng ${Math.round(percent / 10)}/10 lần · ${n} câu trả lời`,
     statsCommand: 'Xem độ chính xác của ước tính tiến độ trả lời',
     exportCommand: 'Ghi lịch sử trả lời vào lot-map-history.json trong thư mục này',

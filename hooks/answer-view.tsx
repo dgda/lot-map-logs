@@ -91,9 +91,49 @@ export function callsOf(entries: readonly Entry[], now = Number.POSITIVE_INFINIT
 }
 
 /** The last answer's background tasks still running that it will take up once they report back. */
-export function pendingOf(entries: readonly Entry[], tasks: readonly string[]): number {
+export function pendingOf(entries: readonly Entry[], tasks: readonly string[], now = Number.NEGATIVE_INFINITY): number {
+  return pendingWorkOf(entries, tasks, now).length
+}
+
+/** A task the answer waits on after its reply: its name, how long it has run, and its usual time, where it has one. */
+export type PendingTask = { label: string; elapsedMs: number; expectedMs?: number; loMs?: number; hiMs?: number }
+
+/**
+ * How long a task the answer waits on can run before the pane stops waiting on it: three times its usual time, and
+ * at least half an hour past it; two hours for one never run before. A task killed outside Claude never reports
+ * back, and the pane must not say it waits on it for the rest of the session. Past this it is only still running.
+ */
+export function waitLimitOf(expectedMs: number | undefined): number {
+  return expectedMs !== undefined && expectedMs > 0 ? Math.max(3 * expectedMs, expectedMs + 30 * 60_000) : 2 * 60 * 60_000
+}
+
+/**
+ * The last answer's tasks it will take up once they report back: of a kind that ends, not a Terminal panel command,
+ * and not past the limit of how long the pane waits on one. The longest first.
+ */
+export function pendingWorkOf(entries: readonly Entry[], tasks: readonly string[], now: number): PendingTask[] {
   const own = new Set(tasks)
-  return entries.filter(x => x.status === 'run' && x.task !== undefined && own.has(x.task) && x.openEnded !== true && !x.task.startsWith(TERMINAL_TASK)).length
+  return entries
+    .filter(x => x.status === 'run' && x.task !== undefined && own.has(x.task) && x.openEnded !== true && !x.task.startsWith(TERMINAL_TASK))
+    .map(x => ({ x, elapsedMs: Math.max(0, now - x.startedAt) }))
+    .filter(({ x, elapsedMs }) => !Number.isFinite(now) || elapsedMs <= waitLimitOf(x.expectedMs))
+    .map(({ x, elapsedMs }) => ({
+      label: x.label,
+      elapsedMs,
+      ...(x.expectedMs !== undefined && x.expectedMs > 0 ? { expectedMs: x.expectedMs } : {}),
+      ...(x.usual !== undefined ? { loMs: x.usual.lo, hiMs: x.usual.hi } : {}),
+    }))
+    .sort((a, b) => (b.expectedMs ?? Number.POSITIVE_INFINITY) - b.elapsedMs - ((a.expectedMs ?? Number.POSITIVE_INFINITY) - a.elapsedMs))
+}
+
+/**
+ * The last answer's tasks still running that it does not wait on: a server or a watcher, a Terminal panel command,
+ * or one past the limit of the wait. Said after `Done`, so it is not read as everything having stopped.
+ */
+export function stillRunningOf(entries: readonly Entry[], tasks: readonly string[], now: number): string[] {
+  const own = new Set(tasks)
+  const waited = new Set(pendingWorkOf(entries, tasks, now).map(p => p.label))
+  return entries.filter(x => x.status === 'run' && x.task !== undefined && own.has(x.task) && !waited.has(x.label)).map(x => x.label)
 }
 
 /** One background task as the pane shows it: its name, how it goes, for how long, on what that rests, and a bar. */
@@ -203,7 +243,7 @@ export type AnswerLines = {
   limit: string
   isLimitHigh: boolean
   /** Where the bar's fill ends and its band of what is left starts and ends, 0 to 1 of the bar; tone of the fill. */
-  bar: { done: number; from: number; to: number; tone: 'run' | 'long' | 'wait' | 'done' | 'err' | 'none' | 'idle'; estimatedAt?: number }
+  bar: { done: number; from: number; to: number; tone: 'run' | 'long' | 'wait' | 'done' | 'err' | 'none' | 'idle'; estimatedAt?: number; repliedAt?: number }
 }
 
 /**
@@ -228,6 +268,10 @@ export type Money = {
   recent?: { last?: AnswerRecord; today: number; todayUsd: number }
   /** The answer's own background tasks still running after its reply, of a kind that ends: it goes on once they report back. */
   pending?: number
+  /** Those tasks, the longest first, and how long ago the message came: what the bar keeps going toward. */
+  pendingWork?: { tasks: readonly PendingTask[]; sinceMs: number; startedAt: number }
+  /** Its tasks still running that it does not wait on: a server, a watcher, a Terminal panel command. */
+  stillRunning?: readonly string[]
 }
 
 /** A rate-limit window this full is said in the warning colour. Below it, the fullest window is said quietly. */
@@ -247,6 +291,42 @@ export function clockTimeOf(ms: number): string {
     return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(ms))
   } catch {
     return new Date(ms).toISOString().slice(11, 16)
+  }
+}
+
+/**
+ * The head after Claude replied while tasks it waits on still run. The bar is the whole answer's time: the part to
+ * the reply, a mark where it replied, and the rest toward when the longest task should end, with its usual range
+ * outlined. A task never run before has no end to give: the bar glides. One past its usual time is striped past it,
+ * with the sheen still moving, so it never reads as frozen.
+ */
+function repliedLines(ended: Ended, work: NonNullable<Money['pendingWork']>, t: Strings): Pick<AnswerLines, 'status' | 'elapsed' | 'basis' | 'bar'> {
+  const lead = work.tasks[0] as PendingTask
+  const status = t.answer.replied(clockOf(ended.tookMs))
+  const which = work.tasks.length === 1 ? t.answer.waitingOn(lead.label) : t.answer.waitingOnMany(work.tasks.length)
+  const since = Math.max(1, work.sinceMs)
+  const elapsed = t.answer.elapsed(clockOf(since))
+  const repliedAt = Math.min(since, ended.tookMs)
+  // Any task without a usual time leaves the end unknown: the bar is indeterminate, as Apple asks of one.
+  if (work.tasks.some(x => x.expectedMs === undefined)) {
+    return { status, elapsed, basis: `${which} · ${t.answer.firstRun}`, bar: { done: 0, from: 0, to: 0, tone: 'none' } }
+  }
+  const left = Math.max(...work.tasks.map(x => (x.expectedMs as number) - x.elapsedMs))
+  if (left <= 0) {
+    // Past its usual time: striped past where it should have ended, and still moving.
+    const over = Math.max(...work.tasks.map(x => x.elapsedMs - (x.expectedMs as number)))
+    return { status, elapsed, basis: `${which} · ${t.answer.longer}`, bar: { done: 1, from: 1, to: 1, tone: 'long', estimatedAt: Math.max(0, Math.min(1, (since - over) / since)) } }
+  }
+  const lo = Math.max(0, ...work.tasks.map(x => (x.loMs ?? (x.expectedMs as number)) - x.elapsedMs))
+  const hi = Math.max(left, ...work.tasks.map(x => (x.hiMs ?? (x.expectedMs as number)) - x.elapsedMs))
+  const whole = since + hi
+  const done = Math.min(MOST, since / whole)
+  const end = clockTimeOf(work.startedAt + since + left)
+  return {
+    status,
+    elapsed: `${elapsed} · ${t.answer.endsAround(end)}`,
+    basis: `${which} · ${t.answer.leftOne(spanOf(left))}`,
+    bar: { done, from: Math.max(done, (since + lo) / whole), to: 1, tone: 'run', repliedAt: repliedAt / whole },
   }
 }
 
@@ -285,15 +365,24 @@ function linesOf(run: Run | undefined, ended: Ended | undefined, est: Estimate |
       const basis = last !== undefined ? t.answer.last([last.pipeline !== undefined ? pipelineText(last.pipeline) : kindsText(last.kinds, t), clockOf(last.ms), ...(last.usd !== undefined ? [usdText(last.usd)] : [])].join(' · ')) : ''
       return { status: t.answer.idle, elapsed: '', basis, accuracy, cost: withEst([...session, ...today]), limit, isLimitHigh, bar: { done: 0, from: 0, to: 0, tone: 'idle' } }
     }
-    // Replied, while tasks it started still run: it goes on once they report back, so it is not judged yet.
+    // Replied, while tasks it started still run: it goes on once they report back, so it is not judged yet, and its
+    // bar keeps going toward when the longest of them should end. A full bar would say it is done.
+    const work = money.pendingWork
+    if (work !== undefined && work.tasks.length > 0) {
+      const cost = withEst([...(ended.usd !== undefined ? [`${mark}${usdText(ended.usd)}`] : []), ...session, ...today])
+      return { ...repliedLines(ended, work, t), accuracy, cost, limit, isLimitHigh }
+    }
     if ((money.pending ?? 0) > 0) {
-      return { status: t.answer.replied(clockOf(ended.tookMs)), elapsed: '', basis: t.answer.background(money.pending ?? 0), accuracy, cost: withEst([...(ended.usd !== undefined ? [`${mark}${usdText(ended.usd)}`] : []), ...session, ...today]), limit, isLimitHigh, bar: { done: 1, from: 1, to: 1, tone: 'wait' } }
+      return { status: t.answer.replied(clockOf(ended.tookMs)), elapsed: '', basis: t.answer.background(money.pending ?? 0), accuracy, cost: withEst([...(ended.usd !== undefined ? [`${mark}${usdText(ended.usd)}`] : []), ...session, ...today]), limit, isLimitHigh, bar: { done: 0, from: 0, to: 0, tone: 'none' } }
     }
     const was = ended.est !== undefined ? `${t.answer.estimateWas(...spanPair(ended.est[0], ended.est[1]))} ${ended.isHit === true ? '✓' : '✗'}` : t.answer.noEstimate
     const cost = withEst([...(ended.usd !== undefined ? [`${mark}${usdText(ended.usd)}`] : []), ...session, ...today])
     // One that took longer than its first estimate shows where that estimate ended, and the time past it.
     const estimatedAt = ended.est !== undefined && ended.activeMs > ended.est[1] ? ended.est[1] / ended.activeMs : undefined
-    return { status: t.answer.doneIn(clockOf(ended.tookMs)), elapsed: '', basis: was, accuracy, cost, limit, isLimitHigh, bar: { done: 1, from: 1, to: 1, tone: 'done', ...(estimatedAt !== undefined ? { estimatedAt } : {}) } }
+    // Done, and what of it still runs without the answer waiting on it, so `Done` is not read as all stopped.
+    const still = money.stillRunning ?? []
+    const stillText = still.length === 0 ? '' : ` · ${still.length === 1 ? t.answer.stillRunning(still[0] as string) : t.answer.stillRunningMany(still.length)}`
+    return { status: t.answer.doneIn(clockOf(ended.tookMs)), elapsed: '', basis: `${was}${stillText}`, accuracy, cost, limit, isLimitHigh, bar: { done: 1, from: 1, to: 1, tone: 'done', ...(estimatedAt !== undefined ? { estimatedAt } : {}) } }
   }
   // What the answer cost so far, and at the pace it spends, what it will likely cost when the estimate says it ends.
   const soFar = money.usd !== undefined && run.usdAtStart !== undefined ? Math.max(0, money.usd - run.usdAtStart) : undefined
@@ -394,6 +483,12 @@ export function answerBar(bar: AnswerLines['bar'], setup: Pick<Setup, 'theme' | 
       `<g clip-path="url(#${clipId})"><rect x="0" y="${AY}" width="${n1(at)}" height="${AT}" fill="${bar.tone === 'long' ? k.bar : ink}"/><rect x="${n1(at)}" y="${AY}" width="${n1(Math.max(0, end - at))}" height="${AT}" fill="url(#${over.id})"/></g>` +
       (at > 0 ? `<rect class="${id}m" x="${n1(Math.max(0, at - 0.75))}" y="0" width="1.5" height="${AH}" fill="${k.text}"/>` : '')
   }
+  // Where Claude replied, on a bar that goes on toward its tasks' end: a short mark below the track, not a line
+  // through it, so it is not read as the end of an estimate.
+  if (bar.repliedAt !== undefined && bar.repliedAt > 0 && bar.repliedAt < 1) {
+    const x = AW * bar.repliedAt
+    body += `<rect class="${id}m" x="${n1(Math.max(0, x - 0.75))}" y="${AY + AT}" width="1.5" height="${AH - AY - AT}" fill="${k.text}"/>`
+  }
   // Running past the usual time: a lighter segment keeps moving over it, so the bar never reads as done or stuck.
   // A sheen of white, lighter than the fill in either appearance.
   if (bar.tone === 'long') body += glideOf(0, AY, AW * 0.12, AT, Math.max(0, end - AW * 0.12), 3, '#ffffff', 0.35, setup.motion)
@@ -414,8 +509,7 @@ export async function drawAnswerHead($: EngineInterface, e: PaneInput, setup: Se
   // Drawn eased, so the range does not jump with each step; the first estimate is fixed from the unsmoothed one.
   const est = run === undefined || raw === undefined ? undefined : smoothed(run, raw, now)
   const usd = await usdNow($)
-  const pending = run === undefined ? pendingOf(entries, live.last?.tasks ?? []) : 0
-  const lines = answerLines(run, live.ended, est, live.learned, t, { ...(usd !== undefined ? { usd: usd.usd, isUnknownPrice: usd.isUnknownPrice } : {}), limits: await limitsNow($), recent: recentOf(live.history, now), pending })
+  const lines = answerLines(run, live.ended, est, live.learned, t, { ...(usd !== undefined ? { usd: usd.usd, isUnknownPrice: usd.isUnknownPrice } : {}), limits: await limitsNow($), recent: recentOf(live.history, now), ...afterReplyOf(entries, now) })
   const isTerminal = e.surface === 'terminal'
   const head: RenderElement[] = [
     <Box key="answer-status" flexDirection="row" gap={2} alignItems="flex-end">
@@ -645,6 +739,14 @@ function hourLabel(h: number): string {
   }
 }
 
+/** After the reply: the tasks the last answer waits on, and those of its still running that it does not. */
+export function afterReplyOf(entries: readonly Entry[], now: number): Pick<Money, 'pending' | 'pendingWork' | 'stillRunning'> {
+  const last = live.last
+  if (live.run !== undefined || last === undefined) return {}
+  const tasks = pendingWorkOf(entries, last.tasks, now)
+  return { pending: tasks.length, pendingWork: { tasks, sinceMs: now - last.startedAt, startedAt: last.startedAt }, stillRunning: stillRunningOf(entries, last.tasks, now) }
+}
+
 // ---- above the prompt ----------------------------------------------------------------------------
 
 /**
@@ -653,9 +755,27 @@ function hourLabel(h: number): string {
  */
 export async function drawAnswerBand($: EngineInterface, e: BandInput, setup: Setup, entries: readonly Entry[], now: number): Promise<RenderElement | undefined> {
   const run = live.run
-  if (run === undefined || (e.props as { hasSurvey?: boolean }).hasSurvey === true) return undefined
+  if ((e.props as { hasSurvey?: boolean }).hasSurvey === true) return undefined
   const { t } = setup
   const { Box, Text } = $.ui.resolve(e)
+  // Replied, and still waiting on its tasks: the line stays, as a Live Activity does until the work is over.
+  if (run === undefined) {
+    const after = afterReplyOf(entries, now)
+    if (live.ended === undefined || (after.pending ?? 0) === 0) return undefined
+    const lines = answerLines(undefined, live.ended, undefined, live.learned, t, after)
+    const source = e.surface === 'terminal' ? '' : answerBar(lines.bar, setup, 'band')
+    const { Svg } = e.surface === 'terminal' ? { Svg: undefined } : $.ui.resolve(e)
+    return (
+      <Box key="answer-band" flexDirection="row" gap={1} alignItems="center">
+        <Box flexShrink={1} minWidth={0}>
+          <Text dimColor wrap="truncate-end">
+            {[lines.status, lines.basis].filter(Boolean).join(' · ')}
+          </Text>
+        </Box>
+        {Svg !== undefined && source !== '' ? [<Box key="answer-band-bar" width={96} flexShrink={0}><Svg source={source} alt={lines.status} width={96} height={6} /></Box>] : []}
+      </Box>
+    )
+  }
   const raw = estimateOf(run, now, live.learned, runningOf(entries, now, run.tasks))
   const est = smoothed(run, raw, now)
   const usd = await usdNow($)

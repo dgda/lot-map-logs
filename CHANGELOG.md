@@ -2,6 +2,12 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.17.0-logs.2 (2026-12-11)
+
+- After Claude replies while tasks the answer waits on still run, the large bar no longer stands full. It goes on toward when the longest of them should end, `Waiting for “Run the tests” · about 22 min left`, with the finish time, and a small mark under it where Claude replied. A task never run before makes it glide, as its end is not known; one past its usual time is striped past it and keeps moving. The line above the prompt stays meanwhile, and `Answer ready` is told when the reopened answer ends, not at the reply.
+- A task the answer waits on that never reports back, killed outside Claude, is waited on for three times its usual time and at least half an hour past it, or two hours with none; past that the pane no longer waits on it.
+- After `Done`, what the answer started that still runs without being waited on is said: `“Start the dev server” still running`, or how many.
+
 ## 0.17.0-logs.1 (2026-12-11)
 
 - **When it should be done**: the answer progress head says the time of day an answer should be done by, as Maps says when you arrive: `1:30 elapsed · done around 2:45 PM`.

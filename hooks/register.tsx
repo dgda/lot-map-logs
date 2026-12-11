@@ -17,7 +17,7 @@ import { activeNow, activeOf, endedOf, estimateOf, historyFor, isBehind, learnAl
 import { statsOf } from './backtest'
 import { SYNC_FILE, exportOf, importOf, mergeHistory, readSync, writeSync } from './sync'
 import type { Run, TodoStatus } from './answer'
-import { ANSWER_PANE, ENDED_SHOWN_MS, capitalized, drawAnswerBand, runningOf, splitOf } from './answer-view'
+import { ANSWER_PANE, ENDED_SHOWN_MS, capitalized, drawAnswerBand, pendingOf, runningOf, splitOf } from './answer-view'
 import { LIMIT_SPARED, commandOf, kindsByWords, readByHaiku, todoMinutesByHaiku } from './kinds'
 import { limitsNow, spendMeter, usdNow, usdText } from './spend'
 
@@ -498,7 +498,9 @@ export const register: Register = (on, options) => {
         live.last = run
         previousMs = activeOf(record)
         // A long answer is ready: told through the person's own notifications, only if they have left the session.
-        if (setup.answerNotify && activeOf(record) >= READY_TELL_MS) {
+        // Not while tasks it waits on still run: it is not ready yet, and is told when it is, reopened and ended.
+        const isWaiting = ((await quietly(async () => pendingOf((await readBoard($)).entries, run.tasks, now))) ?? 0) > 0
+        if (setup.answerNotify && !isWaiting && activeOf(record) >= READY_TELL_MS) {
           const what = run.pipeline !== undefined ? run.pipeline.replace(/^skill:/, '/') : run.folder
           const body = [capitalized(t.answer.doneIn(clockOf(record.ms))), what, ...(record.usd !== undefined ? [usdText(record.usd)] : [])].filter(Boolean).join(' · ')
           void quietly(() => $.ui.notify(body, { title: t.answer.readyTitle, key: READY_KEY, delayMs: 1_500, untilBack: true }))

@@ -5,7 +5,7 @@ import type { On } from 'claude-code'
 import type { Entry } from '../types'
 import { newRun, projectOf } from './answer'
 import type { AnswerRecord } from './answer'
-import { answerLines, clockTimeOf, splitBar, splitOf, todayChart, todayOf } from './answer-view'
+import { answerLines, clockTimeOf, pendingWorkOf, splitBar, splitOf, stillRunningOf, todayChart, todayOf, waitLimitOf } from './answer-view'
 import { learn } from './answer'
 import { setupFrom } from './setup'
 import { noteWaiting } from './register'
@@ -37,7 +37,7 @@ function engine(on: On) {
   on('command.register', (_, x) => ({ value: { command: x.name } }) as never)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('model.complete', () => ({ value: { isAnswered: true, text: '{"parts":["fix"]}', usage: {} } }) as never)
-  on('tool.call', () => ({ result: {} }) as never)
+  on('tool.call', (_, x) => ({ result: (x as unknown as { run_in_background?: boolean }).run_in_background === true ? { backgroundTaskId: 'bg1' } : {} }) as never)
   on('turn.start', (_, e) => ({ turnId: e.turnId }) as never)
   on('turn.complete', () => ({ text: '' }))
   return { at: (ms: number) => (now = ms), kept, told, cancelled, waiting: (s: string) => (state = s) }
@@ -216,4 +216,92 @@ test('each moment of an answer is counted once, to the first that held it: waiti
   const bar = splitBar([{ key: 'm', ms: split.m }, { key: 't', ms: split.t }, { key: 'a', ms: split.a }, { key: 'w', ms: split.w }, { key: 'o', ms: split.o }], 100_000, { theme: 'dark', colors: {}, motion: 'full' })
   expect((bar.match(/<rect [^>]*rx="3"/g) ?? []).length).toBe(5)
   expect(bar).toContain('patternTransform="rotate(45)"')
+})
+
+// ---- after the reply: the bar goes on while the answer's own tasks run ------------------------------
+
+const ended = { tookMs: 42_000, activeMs: 42_000, est: [60_000, 120_000] as [number, number], isHit: true }
+const work = (tasks: import('./answer-view').PendingTask[], sinceMs = 100_000) => ({ pendingWork: { tasks, sinceMs, startedAt: 1_765_000_000_000 }, pending: tasks.length })
+
+test('replied while its tests run: the bar goes on toward when they should end, with a mark where Claude replied, never full', () => {
+  const lines = answerLines(undefined, ended, undefined, learn([]), t, work([{ label: 'Run the tests', elapsedMs: 58_000, expectedMs: 1_800_000, loMs: 1_700_000, hiMs: 1_900_000 }]))
+  expect(lines.status).toBe('Replied in 0:42')
+  expect(lines.basis).toBe('Waiting for “Run the tests” · about 29 min left')
+  expect(lines.elapsed).toBe(`1:40 elapsed · done around ${clockTimeOf(1_765_000_000_000 + 100_000 + 1_742_000)}`)
+  expect(lines.bar.tone).toBe('run')
+  expect(lines.bar.done).toBeLessThan(0.1)
+  expect(lines.bar.repliedAt).toBeGreaterThan(0)
+  expect(lines.bar.repliedAt).toBeLessThan(lines.bar.done)
+  // Not judged yet: no ✓ or ✗ while it waits.
+  expect(lines.basis).not.toMatch(/[✓✗]/)
+})
+
+test('replied while a task with no usual time runs: no end is invented, the bar glides', () => {
+  const lines = answerLines(undefined, ended, undefined, learn([]), t, work([{ label: 'Run the integration tests', elapsedMs: 30_000 }]))
+  expect(lines.basis).toBe('Waiting for “Run the integration tests” · first run, learning its time')
+  expect(lines.bar.tone).toBe('none')
+  expect(lines.elapsed).not.toContain('done around')
+})
+
+test('replied while a task runs past its usual time: striped past where it should have ended, and still moving', () => {
+  const lines = answerLines(undefined, ended, undefined, learn([]), t, work([{ label: 'Run the tests', elapsedMs: 2_000_000, expectedMs: 1_800_000 }], 2_100_000))
+  expect(lines.basis).toBe('Waiting for “Run the tests” · taking longer than usual')
+  expect(lines.bar.tone).toBe('long')
+  expect(lines.bar.estimatedAt).toBeGreaterThan(0.9)
+})
+
+test('several tasks: the bar goes by the one that should end last, and says how many', () => {
+  const lines = answerLines(undefined, ended, undefined, learn([]), t, work([
+    { label: 'Run the tests', elapsedMs: 60_000, expectedMs: 300_000 },
+    { label: 'Build', elapsedMs: 60_000, expectedMs: 900_000 },
+  ]))
+  expect(lines.basis).toBe('Waiting for 2 background tasks · about 14 min left')
+})
+
+test('done, with a server it started still running: the head says so after Done, so it is not read as all stopped', () => {
+  const lines = answerLines(undefined, ended, undefined, learn([]), t, { stillRunning: ['Start the dev server'] })
+  expect(lines.status).toBe('Done in 0:42')
+  expect(lines.basis).toBe('Estimate was 1–2 min ✓ · “Start the dev server” still running')
+  expect(answerLines(undefined, ended, undefined, learn([]), t, { stillRunning: ['a', 'b'] }).basis).toMatch(/· 2 tasks still running$/)
+})
+
+test('a task that never reports back is not waited on forever: past three times its usual time, or two hours with none, it is only still running', () => {
+  const row = (id: string, startedAt: number, more: Partial<Entry> = {}): Entry => ({ id, station: 'shell', label: id, from: 'core', startedAt, status: 'run', key: 'npm test', task: id, ...more })
+  const now = 10_000_000
+  const entries = [
+    row('tests', now - 1_000_000, { expectedMs: 600_000 }),
+    row('stale', now - 3_000_000, { expectedMs: 600_000 }),
+    row('first', now - 7_300_000),
+    row('dev', now - 100_000, { openEnded: true }),
+    row('tab', now - 100_000, { task: 'terminal:t7' }),
+  ]
+  const tasks = ['tests', 'stale', 'first', 'dev', 'terminal:t7']
+  expect(waitLimitOf(600_000)).toBe(2_400_000)
+  expect(waitLimitOf(undefined)).toBe(7_200_000)
+  expect(pendingWorkOf(entries, tasks, now).map(x => x.label)).toEqual(['tests'])
+  expect(stillRunningOf(entries, tasks, now)).toEqual(['stale', 'first', 'dev', 'tab'])
+})
+
+test('Claude replied while its tests run: no "Answer ready" yet; it is told when the reopened answer ends', async ($, on) => {
+  const e = engine(on)
+  await $.session.start({ cwd: '/work/solo', surface: 'desktop', isInteractive: true })
+  await $.turn.start({ text: 'run the full suite and tell me', turnId: 't1' } as never)
+  await settle()
+  await $.tool.call({ tool: 'Bash', command: 'npm test', description: 'Run the tests', run_in_background: true } as never)
+  e.at(1_080_000)
+  await $.turn.complete({ answer: 'started', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
+  expect(e.told.length).toBe(0)
+  // The band stays while it waits, as a Live Activity does.
+  let band = await $.ui.mount({ ...BAND, surface: 'desktop' } as never)
+  expect((await band.findAll({ type: 'Text' })).some(x => /^Replied in 1:20 · Waiting for “Run the tests”/.test(x.text ?? ''))).toBe(true)
+  await band.unmount()
+  e.at(1_900_000)
+  await $.turn.start({ text: '<task-notification>\n<task-id>bg1</task-id>\n<status>completed</status>\n</task-notification>', turnId: 't2' } as never)
+  e.at(1_920_000)
+  await $.turn.complete({ answer: 'all pass', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' } as never)
+  expect(e.told.length).toBe(1)
+  expect(e.told[0]?.text).toMatch(/^Done in 15:20/)
+  band = await $.ui.mount({ ...BAND, surface: 'desktop' } as never)
+  expect((await band.findAll({ type: 'Text' })).some(x => /Replied/.test(x.text ?? ''))).toBe(false)
+  await band.unmount()
 })
