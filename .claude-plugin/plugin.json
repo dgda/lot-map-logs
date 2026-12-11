@@ -1,6 +1,6 @@
 {
   "name": "lot-map-logs",
-  "version": "0.17.0-logs.2",
+  "version": "0.17.0-logs.3",
   "description": "A fork of lot-map: the live map beside the chat, with progress for every call, a scrolling work log and a card of what each call carried",
   "author": {
     "name": "dgda, from lot-map by Aleksei Volodin",
@@ -157,7 +157,7 @@
       "type": "boolean",
       "title": "Answer progress above the prompt",
       "default": true,
-      "description": "While an answer runs, one line above the prompt says what it is, the time left, when it should be done, a small bar and what it has cost, so it shows with the pane closed. Nothing at rest."
+      "description": "While an answer runs and the answer progress pane is not on screen, one line above the prompt says what it is, the time left, when it should be done, a small bar and what it has cost. Nothing at rest, and nothing while the pane shows the same."
     },
     "answerNotify": {
       "type": "boolean",

@@ -2,6 +2,10 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.17.0-logs.3 (2026-12-11)
+
+- The line above the prompt steps aside while the answer progress pane is on screen, as a Live Activity does while its app is in use, so the same progress is not shown twice. It comes back once the pane is closed, or has not been drawn for a few seconds: a hidden tab, a collapsed layout.
+
 ## 0.17.0-logs.2 (2026-12-11)
 
 - After Claude replies while tasks the answer waits on still run, the large bar no longer stands full. It goes on toward when the longest of them should end, `Waiting for “Run the tests” · about 22 min left`, with the finish time, and a small mark under it where Claude replied. A task never run before makes it glide, as its end is not known; one past its usual time is striped past it and keeps moving. The line above the prompt stays meanwhile, and `Answer ready` is told when the reopened answer ends, not at the reply.

@@ -3,9 +3,9 @@ import { expect, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import type { Entry } from '../types'
-import { newRun, projectOf } from './answer'
+import { live, newRun, projectOf } from './answer'
 import type { AnswerRecord } from './answer'
-import { answerLines, clockTimeOf, pendingWorkOf, splitBar, splitOf, stillRunningOf, todayChart, todayOf, waitLimitOf } from './answer-view'
+import { PANE_IN_SIGHT_MS, answerLines, clockTimeOf, isPaneInSight, pendingWorkOf, splitBar, splitOf, stillRunningOf, todayChart, todayOf, waitLimitOf } from './answer-view'
 import { learn } from './answer'
 import { setupFrom } from './setup'
 import { noteWaiting } from './register'
@@ -304,4 +304,38 @@ test('Claude replied while its tests run: no "Answer ready" yet; it is told when
   band = await $.ui.mount({ ...BAND, surface: 'desktop' } as never)
   expect((await band.findAll({ type: 'Text' })).some(x => /Replied/.test(x.text ?? ''))).toBe(false)
   await band.unmount()
+})
+
+test('the line above the prompt steps aside while the answer progress pane is on screen, and comes back once it is closed or out of sight', async ($, on) => {
+  const e = engine(on)
+  await $.session.start({ cwd: '/work/solo', surface: 'desktop', isInteractive: true })
+  await $.turn.start({ text: 'fix the export', turnId: 't1' } as never)
+  await settle()
+  e.at(1_005_000)
+  const shows = async (): Promise<boolean> => {
+    const band = await $.ui.mount({ ...BAND, surface: 'desktop' } as never)
+    const is = (await band.findAll({ type: 'Text' })).some(x => /^Small fix · /.test(x.text ?? ''))
+    await band.unmount()
+    return is
+  }
+  expect(await shows()).toBe(true)
+  // The pane draws: the same progress is on screen, so the line is not.
+  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await shows()).toBe(false)
+  // A pane not drawn for a few seconds is out of sight: a hidden tab, a collapsed layout.
+  await pane.unmount()
+  e.at(1_009_000)
+  expect(await shows()).toBe(true)
+})
+
+test('the pane counts as on screen only while drawn a moment ago and not closed since', () => {
+  live.paneSeenAt = 1_000_000
+  live.isPaneClosed = false
+  expect(isPaneInSight(1_002_000)).toBe(true)
+  expect(isPaneInSight(1_000_000 + PANE_IN_SIGHT_MS + 1)).toBe(false)
+  live.isPaneClosed = true
+  expect(isPaneInSight(1_001_000)).toBe(false)
+  live.paneSeenAt = undefined
+  live.isPaneClosed = undefined
+  expect(isPaneInSight(1_001_000)).toBe(false)
 })

@@ -266,6 +266,8 @@ export const register: Register = (on, options) => {
     if (setup.answerPane) await quietly(() => $.command.register({ name: 'lot-map-import', description: t.answer.importCommand }))
     // The answers before, from the store: what the estimates learn from, a restart included.
     live.cwd = e.cwd
+    live.paneSeenAt = undefined
+    live.isPaneClosed = undefined
     // Command times are kept per project as well: one project's test suite is not another's.
     setProject(projectOf(e.cwd))
     if (setup.answerPane) {
@@ -721,6 +723,14 @@ export const register: Register = (on, options) => {
   // The card of a row pressed under the map, in a pane of its own that Escape closes; closed, the card is forgotten.
   on('ui.render', { component: 'Pane', requestId: DETAIL_PANE }, ($, e) => drawPane($, e, setup, above, 'detail'))
   on('ui.close', { id: DETAIL_PANE }, ($, e, next) => (forgetDetailPane($), next(e)))
+  // The answer progress pane closed: the line above the prompt takes over at once.
+  if (setup.answerPane) {
+    on('ui.close', { id: ANSWER_PANE }, ($, e, next) => {
+      live.isPaneClosed = true
+      $.ui.invalidate('ui.render')
+      return next(e)
+    })
+  }
   if (setup.answerPane) {
     on('ui.render', { component: 'Pane', requestId: ANSWER_PANE }, ($, e) => drawPane($, e, setup, above, 'answer'))
     // With `answerBand`, a line above the prompt while an answer runs; none at rest, so the prompt stays as it was.

@@ -873,7 +873,18 @@ export function milestoneOf(tool: string, input: Record<string, unknown>, key: s
 // ---- what the module holds ----------------------------------------------------------------------
 
 /** The answer running now and how the last one ended, the records and what they teach. A reload starts it over. */
-export const live: { run?: Run; ended?: Ended; history: AnswerRecord[]; learned: Learned; cwd: string; last?: Run; reopened?: AnswerRecord } = { history: [], learned: NOTHING_LEARNED, cwd: '' }
+export const live: {
+  run?: Run
+  ended?: Ended
+  history: AnswerRecord[]
+  learned: Learned
+  cwd: string
+  last?: Run
+  reopened?: AnswerRecord
+  /** When the answer progress pane was last drawn, and whether it was closed since: the line above the prompt steps aside while it is on screen. */
+  paneSeenAt?: number
+  isPaneClosed?: boolean
+} = { history: [], learned: NOTHING_LEARNED, cwd: '' }
 
 /**
  * A background task of the last answer reported back and Claude takes up its result: that answer reopens, its record

@@ -501,6 +501,9 @@ export function answerBar(bar: AnswerLines['bar'], setup: Pick<Setup, 'theme' | 
 
 /** The pane's head, above the rows. */
 export async function drawAnswerHead($: EngineInterface, e: PaneInput, setup: Setup, entries: readonly Entry[], now: number, column: number): Promise<RenderElement[]> {
+  // The pane is on screen: what the line above the prompt goes by, so the same progress is not shown twice.
+  live.paneSeenAt = now
+  live.isPaneClosed = false
   const { t } = setup
   const { Box, Text } = $.ui.resolve(e)
   const run = live.run
@@ -749,6 +752,14 @@ export function afterReplyOf(entries: readonly Entry[], now: number): Pick<Money
 
 // ---- above the prompt ----------------------------------------------------------------------------
 
+/** How recently the pane must have been drawn to count as on screen: it draws each second while an answer runs. */
+export const PANE_IN_SIGHT_MS = 2_500
+
+/** Whether the answer progress pane is on screen now: drawn a moment ago, and not closed since. */
+export function isPaneInSight(now: number): boolean {
+  return live.isPaneClosed !== true && live.paneSeenAt !== undefined && now - live.paneSeenAt <= PANE_IN_SIGHT_MS
+}
+
 /**
  * One line above the prompt while an answer runs, as a Live Activity is: what it is, the time left and when it
  * should be done, a small bar, and what it has cost. Nothing at rest, and nothing while a survey takes the place.
@@ -756,6 +767,9 @@ export function afterReplyOf(entries: readonly Entry[], now: number): Pick<Money
 export async function drawAnswerBand($: EngineInterface, e: BandInput, setup: Setup, entries: readonly Entry[], now: number): Promise<RenderElement | undefined> {
   const run = live.run
   if ((e.props as { hasSurvey?: boolean }).hasSurvey === true) return undefined
+  // As a Live Activity is, the line is for when the app's own view is not in sight: with the answer progress pane on
+  // screen, which draws itself each second while an answer runs, the same progress is not shown twice.
+  if (isPaneInSight(now)) return undefined
   const { t } = setup
   const { Box, Text } = $.ui.resolve(e)
   // Replied, and still waiting on its tasks: the line stays, as a Live Activity does until the work is over.
