@@ -5,8 +5,9 @@ import type { On } from 'claude-code'
 import type { Entry } from '../types'
 import { live, newRun, projectOf } from './answer'
 import type { AnswerRecord } from './answer'
-import { PANE_IN_SIGHT_MS, agentCardsOf, answerBar, answerLines, pastBar, taskLines, pastLines, pastOf, pastSummary, clockTimeOf, isPaneInSight, pendingWorkOf, splitBar, splitOf, stillRunningOf, todayChart, todayOf, waitLimitOf } from './answer-view'
+import { PANE_IN_SIGHT_MS, agentCardsOf, answerBar, answerLines, detailHead, pastBar, runsChart, taskLines, pastLines, pastOf, pastSummary, clockTimeOf, isPaneInSight, pendingWorkOf, splitBar, splitOf, stillRunningOf, todayChart, todayOf, waitLimitOf } from './answer-view'
 import { learn } from './answer'
+import { commandOf } from './pane'
 import { setupFrom } from './setup'
 import { noteWaiting } from './register'
 import { stringsFor } from './text'
@@ -512,4 +513,52 @@ test('at rest the pane lists the newest five past estimates, and Show All opens 
   expect(await past.find({ key: `answer-past-${history[0]!.at}` } as never)).toBeDefined()
   expect(await past.find({ key: 'answer-past-all' } as never)).toBeUndefined()
   await past.unmount()
+})
+
+// ---- a pressed row's card ----------------------------------------------------------------------
+
+test('a row\'s card says how its call went in words, against its usual time, with a bar like the answer\'s', () => {
+  const took = (ms: number) => `${(ms / 1000).toFixed(1)} s`
+  const call = (more: Partial<Entry>): Entry => ({ id: 'c1', station: 'shell', label: 'Push the branch', from: 'core', startedAt: 0, status: 'ok', key: 'git push', expectedMs: 2_000, usual: { lo: 1_200, hi: 3_000, n: 8, isHere: true }, ...more })
+  const done = detailHead(call({ endedAt: 1_900, exitCode: 0 }), 5_000, t, 'solo', took)
+  expect(done.status).toBe('Done in 1.9 s')
+  expect(done.verdict).toBe('exit 0 · within the usual time ✓')
+  expect(done.caption).toMatch(/ · 8 runs$/)
+  expect(done.bar.tone).toBe('done')
+  expect(done.bar.from).toBeLessThan(done.bar.done)
+  expect(done.bar.to).toBeGreaterThan(done.bar.done)
+  // Failed, past its usual time: red, said so, and by how much.
+  const failed = detailHead(call({ endedAt: 4_100, status: 'err', exitCode: 1 }), 5_000, t, 'solo', took)
+  expect(failed.status).toBe('Failed after 4.1 s')
+  expect(failed.isFailed).toBe(true)
+  expect(failed.verdict).toBe('exit 1 · 1.1 s over usual')
+  expect(failed.bar.tone).toBe('err')
+  expect(failed.bar.estimatedAt).toBeUndefined()
+  // Quicker than usual, and one past it, striped past its high end.
+  expect(detailHead(call({ endedAt: 500 }), 5_000, t, 'solo', took).verdict).toBe('0.7 s under usual')
+  expect(detailHead(call({ endedAt: 3_600 }), 5_000, t, 'solo', took).bar.estimatedAt).toBeDefined()
+  // Stopped: grey, not judged.
+  const stopped = detailHead(call({ endedAt: 2_500, stopped: true }), 5_000, t, 'solo', took)
+  expect(stopped.bar.tone).toBe('wait')
+  expect(stopped.verdict).toBe('')
+  // Running: as a background task's card says it.
+  const running = detailHead(call({ status: 'run', expectedMs: 300_000, usual: { lo: 240_000, hi: 360_000, n: 5, isHere: true } }), 270_000, t, 'solo', took)
+  expect(running.verdict).toBe('4:30 · within the usual time')
+  expect(running.bar.tone).toBe('run')
+  // A first run: no usual time to set it against.
+  const first = detailHead(call({ endedAt: 900, expectedMs: undefined, usual: undefined }), 5_000, t, 'solo', took)
+  expect(first.bar).toEqual({ done: 1, from: 1, to: 1, tone: 'done' })
+  expect(first.caption).toBe('First run, learning its time')
+})
+
+test('the card names a shell call by its command line, and draws its last runs with this one last', () => {
+  expect(commandOf('{\n  "command": "git push origin logs",\n  "description": "Push"\n}', true)).toBe('git push origin logs')
+  expect(commandOf('{"command": "a\\nb"}', true)).toBe('a')
+  expect(commandOf('not json', true)).toBeUndefined()
+  expect(commandOf('{"command": 1}', true)).toBeUndefined()
+  const svg = runsChart([1_400, 2_200, 1_100], 1_900, 1_100, 2_200, 'done', { before: '3 runs before', thisRun: 'This run' }, { theme: 'dark', colors: {}, motion: 'full' })
+  expect((svg.match(/<rect [^>]*rx="1\.5"/g) ?? []).length).toBe(4)
+  expect(svg).toContain('#8ccf9c')
+  expect(svg).toContain('3 runs before')
+  expect(runsChart([1, 2], 3, 1, 2, 'err', { before: 'a<b', thisRun: 'x' }, { theme: 'light', colors: {}, motion: 'full' })).toContain('a&lt;b')
 })

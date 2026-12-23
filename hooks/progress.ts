@@ -112,6 +112,14 @@ export async function usualOf($: EngineInterface, key: string): Promise<Usual | 
   return { mid: sorted[Math.floor(sorted.length / 2)] as number, lo: sorted[0] as number, hi: sorted[sorted.length - 1] as number, n: sorted.length, isHere: mine.length > 0 }
 }
 
+/** The last runs of `key`, oldest first: in this project when it ran here before, else anywhere, as `usualOf` reads them. */
+export async function runsOf($: EngineInterface, key: string): Promise<number[]> {
+  const all = await durations($)
+  const own = here(key)
+  const mine = own !== undefined ? (all[own] ?? []) : []
+  return [...(mine.length > 0 ? mine : (all[key] ?? []))]
+}
+
 /** The commands, tools and subagents run in this project, by key, and their usual time: the longest first. For Haiku's scale. */
 export async function usualHere($: EngineInterface, most = 8): Promise<{ key: string; mid: number }[]> {
   if (project === undefined) return []

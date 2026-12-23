@@ -526,13 +526,13 @@ export function answerBar(bar: AnswerLines['bar'], setup: Pick<Setup, 'theme' | 
   if (bar.tone === 'none') return svgOf(body + glideOf(0, AY, AW * 0.2, AT, AW * 0.8, 4, k.bar, 0.85, setup.motion))
   // The range the answer should end in: a bracket under the track, from its low end to its high end, its ends turned
   // up toward the track.
-  // On a finished answer, a past estimate, the bracket is grey: amber is for what runs.
-  if ((bar.tone === 'run' || bar.tone === 'wait' || bar.tone === 'done') && bar.to - bar.from > 0.004) {
+  // On what has finished, a past estimate or a call that failed, the bracket is grey: amber is for what runs.
+  if ((bar.tone === 'run' || bar.tone === 'wait' || bar.tone === 'done' || bar.tone === 'err') && bar.to - bar.from > 0.004) {
     const x1 = Math.max(0.75, AW * bar.from)
     const x2 = Math.min(AW - 0.75, AW * Math.min(1, bar.to))
     const top = AY + AT + 1.5
     const foot = AH - 1.25
-    body += `<path class="${id}m" d="M${n1(x1)} ${n1(top)}V${n1(foot)}H${n1(x2)}V${n1(top)}" fill="none" stroke="${bar.tone === 'done' ? k.sub : ink}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>`
+    body += `<path class="${id}m" d="M${n1(x1)} ${n1(top)}V${n1(foot)}H${n1(x2)}V${n1(top)}" fill="none" stroke="${bar.tone === 'done' || bar.tone === 'err' ? k.sub : ink}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>`
   }
   const end = AW * Math.min(1, bar.done)
   const at = bar.estimatedAt !== undefined ? AW * Math.min(1, bar.estimatedAt) : bar.tone === 'long' ? 0 : undefined
@@ -777,6 +777,77 @@ function drawToday($: EngineInterface, e: PaneInput, setup: Setup, today: Today,
       {out}
     </Box>,
   ]
+}
+
+// ---- a pressed row's card ------------------------------------------------------------------------
+
+/** The head of a pressed row's card: how it went in words, against its usual time, and its bar. */
+export type DetailHead = { status: string; verdict: string; caption: string; isFailed: boolean; bar: AnswerLines['bar'] }
+
+/**
+ * How a row's call went, for its card, as the answer and its background tasks say it: running, against its usual time
+ * with the bracket of its usual range under the bar; ended, the time it took filled, green, red when it failed, grey
+ * when stopped, its usual range bracketed in grey and any time past it striped; the result in words beside it.
+ */
+export function detailHead(x: Entry, now: number, t: Strings, folder: string, took: (ms: number) => string): DetailHead {
+  const card = taskLines(x, [], now, t, folder)
+  const runs = x.usual !== undefined && x.usual.n > 0 ? ` · ${t.progress.detail.runs(x.usual.n)}` : ''
+  const caption = `${capitalized(card.basis)}${x.expectedMs !== undefined && x.openEnded !== true ? runs : ''}`
+  if (x.status === 'run') return { status: capitalized(card.status), verdict: card.elapsed, caption, isFailed: false, bar: card.bar }
+  const ms = Math.max(0, (x.endedAt ?? now) - x.startedAt)
+  const isFailed = x.status === 'err' || x.status === 'block'
+  const isStopped = x.stopped === true
+  const status = capitalized(isFailed ? t.answer.failedAfter(took(ms)) : isStopped ? t.progress.stoppedAt(took(ms)) : t.progress.doneIn(took(ms)))
+  const tone = isFailed ? ('err' as const) : isStopped ? ('wait' as const) : ('done' as const)
+  const exit = x.exitCode !== undefined ? [t.progress.exit(x.exitCode)] : []
+  const expected = x.expectedMs
+  if (expected === undefined || expected <= 0) return { status, verdict: exit.join(' · '), caption, isFailed, bar: { done: 1, from: 1, to: 1, tone } }
+  const lo = Math.min(expected, x.usual?.lo ?? expected)
+  const hi = Math.max(expected, x.usual?.hi ?? expected)
+  const judged = isStopped ? [] : ms < lo ? [t.progress.detail.underUsual(took(lo - ms))] : ms > hi ? [t.progress.detail.overUsual(took(ms - hi))] : [t.progress.detail.withinUsual]
+  const whole = Math.max(ms, hi) * 1.08
+  return {
+    status,
+    verdict: [...exit, ...judged].join(' · '),
+    caption,
+    isFailed,
+    bar: { done: ms / whole, from: lo / whole, to: hi / whole, tone, ...(ms > hi && !isFailed && !isStopped ? { estimatedAt: hi / whole } : {}) },
+  }
+}
+
+/**
+ * The last runs of the same command, tool or step as bars, oldest first, this run last in its own colour, the usual
+ * range a faint band behind them: whether this run was quick or slow reads at a glance. Said in words too, by the
+ * caption above it and the picture's description.
+ */
+export function runsChart(before: readonly number[], thisMs: number, lo: number, hi: number, tone: 'run' | 'done' | 'err' | 'wait', labels: { before: string; thisRun: string }, setup: Pick<Setup, 'theme' | 'colors' | 'motion'>): string {
+  const k = inkOf(setup)
+  const W = 400
+  const H = 58
+  const base = 44
+  const n1 = (v: number): string => (Math.round(v * 10) / 10).toString()
+  const most = Math.max(1, ...before, thisMs, hi) * 1.1
+  const y = (ms: number): number => base - ((base - 4) * ms) / most
+  const all = [...before, thisMs]
+  const slot = W / all.length
+  const font = 'font-family="-apple-system, system-ui, sans-serif" font-size="9.5"'
+  let body = hi > lo ? `<rect x="0" y="${n1(y(hi))}" width="${W}" height="${n1(y(lo) - y(hi))}" rx="2" fill="${k.sub}" opacity="0.12"/>` : ''
+  body += `<rect x="0" y="${base}" width="${W}" height="1" fill="${k.track}"/>`
+  const ink = tone === 'err' ? k.red : tone === 'run' ? k.bar : tone === 'wait' ? k.sub : k.ok
+  all.forEach((ms, i) => {
+    const isThis = i === all.length - 1
+    const height = Math.max(2, base - y(ms))
+    const x = i * slot + slot * 0.22
+    const w = Math.min(36, slot * 0.56)
+    body += `<rect x="${n1(x)}" y="${n1(base - height)}" width="${n1(w)}" height="${n1(height)}" rx="1.5" fill="${isThis ? ink : k.sub}" opacity="${isThis ? 1 : 0.5}"/>`
+    if (isThis) body += `<text x="${n1(Math.min(W - 2, x + w))}" y="${H - 3}" text-anchor="end" ${font} fill="${k.text}">${escapeText(labels.thisRun)}</text>`
+  })
+  body += `<text x="2" y="${H - 3}" ${font} fill="${k.sub}">${escapeText(labels.before)}</text>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" preserveAspectRatio="none">${rulesOf(setup)}${body}</svg>`
+}
+
+function escapeText(text: string): string {
+  return text.replace(/[<>&"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;' })[c] as string)
 }
 
 // ---- past estimates ------------------------------------------------------------------------------

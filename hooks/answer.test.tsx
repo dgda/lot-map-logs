@@ -405,7 +405,11 @@ test('a model step\'s card says what it cost, and the answer leaves its cost in 
   await ui.press({ key: String(stepRow?.props.key) })
   await ui.unmount()
   const card = await $.ui.mount({ ...PANE, requestId: 'lot-map-detail', surface: 'desktop' })
-  expect((await card.find({ type: 'Text', text: /cost \$0\.031 \(estimate\)/ }))).toBeDefined()
+  const texts = (await card.findAll({ type: 'Text' })).map(x => x.text ?? '')
+  expect(texts).toContain('Cost')
+  expect(texts).toContain('$0.031 · estimated')
+  expect(texts).toContain('Started')
+  expect(texts.some(x => /^Done in /.test(x))).toBe(true)
   await card.unmount()
 })
 

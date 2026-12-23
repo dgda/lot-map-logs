@@ -2,6 +2,10 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.17.0-logs.8 (2026-12-23)
+
+- A row's card is drawn like the answer progress: what the row is, its name in the system's type rather than monospace, how it went in words (`Done in 1.9 s` · `exit 0 · within the usual time ✓`, `Failed after 4.1 s` in red, `Any moment now · up to 30 s`), and the answer's bar against its usual time, with its usual range bracketed under it. Its facts are a list of label and value in place of one line of small print: started, ended, exit code, cost marked as an estimate, context, a shell call's command line. New: its last runs as bars, this one last, over a faint band of its usual range, with the fastest and slowest; and a heading on each part saying what it is and how long, a tool's input and output framed.
+
 ## 0.17.0-logs.7 (2026-12-11)
 
 - Fixed: after `Show More` under Past estimates, scrolling the answer progress pane down took it back up. The list grew the pane in place, under a drawing redrawn each second. `Show All` now opens the newest fifty in a pane of their own, as the Work Log is, which scrolls them, and the answer pane keeps its height.

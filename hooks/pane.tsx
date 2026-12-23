@@ -6,12 +6,13 @@ import type { Board, Entry, StationId } from '../types'
 import { change, quietly, readBoard } from './board'
 import { LIST_ROWS, MAP_ASPECT, STATIONS, describeNow, drawMap, foldRows, formatMs, formatTokens, nowParts } from './map'
 import type { Row, Setup } from './map'
-import { clockOf, outcomeOf, progressOf, progressText, stampOf } from './progress'
+import { barOf, clockOf, outcomeOf, progressOf, progressText, runsOf, stampOf } from './progress'
 import { detailOf } from './details'
 import { footLead, footSilk, progressFor, ribbonAlt, rowRibbon } from './silk'
 import type { Progress } from './silk'
 import { drawTerminalMap } from './terminal'
-import { ANSWER_PANE, ANSWER_ROWS, drawAnswerHead, drawPastPane } from './answer-view'
+import { ANSWER_PANE, ANSWER_ROWS, answerBar, detailHead, drawAnswerHead, drawPastPane, runsChart } from './answer-view'
+import { live } from './answer'
 import { usdText } from './spend'
 import type { TerminalMap } from './terminal'
 
@@ -263,7 +264,7 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
   // The card's own pane: the pressed row's card, drawn whole, the pane scrolling it.
   if (mode === 'detail') {
     const shown = detailCard.shown === undefined ? undefined : state.entries.find(x => x.id === detailCard.shown)
-    return shown !== undefined ? drawDetail($, e, shown, setup, () => void quietly(() => closeDetailPane($))) : <Text dimColor>{t.progress.noDetail}</Text>
+    return shown !== undefined ? await drawDetail($, e, shown, setup, now, () => void quietly(() => closeDetailPane($))) : <Text dimColor>{t.progress.noDetail}</Text>
   }
   // The log pane: every row of the session, newest first, each on its own, as tall as they make it, so the pane
   // scrolls them as it scrolls anything.
@@ -533,89 +534,199 @@ export function jsonSpans(line: string): { text: string; tone?: JsonTone }[] {
   return spans
 }
 
-/** A pressed row's card, drawn whole: the row, when it ran, and what its call carried. */
-function drawDetail($: EngineInterface, e: PaneInput, entry: Entry, setup: Setup, onClose: () => void): RenderElement {
+/** A part's kind as its heading says it, and how many lines it has. */
+function partMeta(kind: 'mono' | 'md' | 'json', text: string, t: Setup['t']): string {
+  const lines = text.split('\n').length
+  return `${kind === 'json' ? t.progress.detail.json : kind === 'md' ? t.progress.detail.markdown : t.progress.detail.text} · ${t.progress.detail.lines(lines)}`
+}
+
+/** A shell call's command line, from its laid-out input, cut to a line: what the card's facts name it by. */
+export function commandOf(input: string | undefined, isJson: boolean | undefined): string | undefined {
+  if (input === undefined || isJson !== true) return undefined
+  try {
+    const parsed: unknown = JSON.parse(input)
+    const command = parsed !== null && typeof parsed === 'object' ? (parsed as { command?: unknown }).command : undefined
+    if (typeof command !== 'string' || command.trim() === '') return undefined
+    const line = command.trim().split('\n')[0] as string
+    return line.length > 160 ? `${line.slice(0, 159)}…` : line
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * A pressed row's card, drawn whole and scrolled by its pane, as the answer's progress is drawn. On top what the row
+ * is, how it went in words and its bar against its usual time; under it the facts, label and value, only those it
+ * has; then the last runs of the same key against this one; then what its call carried, each part under a heading
+ * that says what it is and how long. Commands, codes and the parts are in monospace; the rest in the system's type.
+ */
+async function drawDetail($: EngineInterface, e: PaneInput, entry: Entry, setup: Setup, now: number, onClose: () => void): Promise<RenderElement> {
   const { t } = setup
+  const d = t.progress.detail
   const { Box, Text, Button, Markdown } = $.ui.resolve(e)
+  const { Svg } = e.surface === 'terminal' ? { Svg: undefined } : $.ui.resolve(e)
   const detail = detailOf(entry.id)
-  const start = stampOf(entry.startedAt)
-  const end = entry.endedAt === undefined ? t.running : stampOf(entry.endedAt).time
-  const took = entry.endedAt === undefined ? '' : ` · ${formatMs(Math.max(0, entry.endedAt - entry.startedAt), t)}`
-  const usual = entry.expectedMs !== undefined ? ` · ${t.progress.usual(formatMs(entry.expectedMs, t))}` : ''
-  const code = entry.exitCode !== undefined ? ` · ${t.progress.exit(entry.exitCode)}` : ''
-  // What the call cost, as Claude Code estimates it: a model step, a subagent, a whole answer on its message's rows.
-  // Marked `≈` where other calls ran beside it, whose share the total cannot tell apart.
-  const cost = entry.usd !== undefined ? ` · ${t.progress.cost(`${entry.usdShared === true ? '≈' : ''}${usdText(entry.usd)}`)}` : ''
-  // A message's card names its parts as a prompt and its response; a call's, as its input and output.
   const isMessage = entry.station === 'you'
-  // What the model wrote (a reply, a step's words) is markdown and is drawn as a reply is; a tool's input and output
-  // are drawn as they are, in monospace. A line is what the wheel scrolls by: a markdown part cut at a line inside a
-  // fence opens the fence again, so the rest still draws as code.
   const isWords = isMessage || entry.station === 'model'
-  type Line = { text: string; kind: 'head' | 'mono' | 'md' | 'json' }
-  const lines: Line[] = []
-  const part = (name: string, text: string | undefined, kind: 'mono' | 'md' | 'json'): void => {
-    if (text === undefined || text === '') return
-    lines.push({ text: name, kind: 'head' })
-    for (const line of text.split('\n')) lines.push({ text: line, kind })
+  const took = (ms: number): string => formatMs(ms, t)
+  const folder = ((live.run ?? live.last)?.folder ?? '').slice(0, 40)
+  // What the row is: its station, the tool, and where it ran when not in the answer's own loop.
+  const eyebrow = [
+    t.stations[entry.station],
+    ...(detail?.tool !== undefined && detail.tool !== t.stations[entry.station] ? [detail.tool] : []),
+    ...(entry.task?.startsWith('terminal:') === true ? [d.terminal] : entry.task !== undefined ? [d.background] : []),
+    ...(entry.agentId !== undefined ? [d.bySubagent] : []),
+  ].join(' · ')
+  const head = isMessage ? undefined : detailHead(entry, now, t, folder, took)
+  // The facts, only those the row has.
+  const start = stampOf(entry.startedAt)
+  const facts: [string, string, boolean][] = [[d.started, `${start.day} · ${start.time}`, false]]
+  if (entry.endedAt !== undefined) facts.push([d.ended, `${stampOf(entry.endedAt).time} · ${start.zone}`, false])
+  else if (!isMessage) facts.push([d.runningFor, clockOf(Math.max(0, now - entry.startedAt)), false])
+  if (entry.exitCode !== undefined) facts.push([d.exitCode, String(entry.exitCode), true])
+  // What the call cost, as Claude Code estimates it, and said so; `≈` where other calls ran beside it, whose share the
+  // total cannot tell apart.
+  if (entry.usd !== undefined) facts.push([d.cost, `${entry.usdShared === true ? '≈ ' : ''}${usdText(entry.usd)} · ${entry.usdShared === true ? d.shared : d.estimated}`, false])
+  if (entry.tokens !== undefined) facts.push([d.context, `${entry.shared === true ? '~' : ''}${d.tokens(formatTokens(entry.tokens))}`, false])
+  const command = entry.station === 'shell' ? commandOf(detail?.input, detail?.isInputJson) : undefined
+  if (command !== undefined) facts.push([d.command, command, true])
+  // The last runs of the same key, this one last: shown once there are two before it to set it against.
+  const runs = entry.key === undefined || isMessage ? [] : await quietly(() => runsOf($, entry.key as string)) ?? []
+  const ms = Math.max(0, (entry.endedAt ?? now) - entry.startedAt)
+  const before = entry.endedAt !== undefined && runs.length > 0 && Math.abs((runs[runs.length - 1] as number) - ms) < 1 ? runs.slice(0, -1) : runs
+  const shownBefore = before.slice(-11)
+  // What the call carried, each part with its kind.
+  const parts: { name: string; text: string; kind: 'mono' | 'md' | 'json' }[] = []
+  if (detail !== undefined) {
+    if (detail.input !== undefined && detail.input !== '') parts.push({ name: isMessage ? t.progress.prompt : t.progress.input, text: detail.input, kind: isMessage ? 'md' : detail.isInputJson === true ? 'json' : 'mono' })
+    if (detail.output !== undefined && detail.output !== '') parts.push({ name: isMessage ? t.progress.response : t.progress.output, text: detail.output, kind: isWords ? 'md' : detail.isOutputJson === true ? 'json' : 'mono' })
   }
-  if (detail === undefined) lines.push({ text: t.progress.noDetail, kind: 'head' })
-  else {
-    // A call's JSON, laid out when it was kept, is drawn in colour, a line at a time.
-    part(isMessage ? t.progress.prompt : t.progress.input, detail.input, isMessage ? 'md' : detail.isInputJson === true ? 'json' : 'mono')
-    part(isMessage ? t.progress.response : t.progress.output, detail.output, isWords ? 'md' : detail.isOutputJson === true ? 'json' : 'mono')
-  }
-  // The card is drawn whole and its pane scrolls it. A run of markdown lines is drawn as one block.
-  const blocks: Line[] = []
-  for (const l of lines) {
-    const prev = blocks[blocks.length - 1]
-    if (l.kind === 'md' && prev?.kind === 'md') prev.text += `\n${l.text}`
-    else blocks.push({ ...l })
-  }
-  return (
-    <Box key="detail-card" flexDirection="column" borderStyle="round" borderColor="subtle" paddingX={1}>
-      <Box flexDirection="row" gap={1} alignItems="flex-start" flexShrink={0}>
-        <Box flexGrow={1} flexShrink={1} minWidth={0}>
-          <Text mono bold wrap="truncate-end">
-            {`${t.stations[entry.station]}: ${entry.label}`}
-          </Text>
-        </Box>
-        <Button key="detail-close" plain dimColor label={`✕ ${t.progress.close}`} onPress={onClose} />
-      </Box>
-      <Box flexShrink={0}>
-        <Text size="caption" dimColor wrap="wrap">
-          {`${start.day} · ${start.time} – ${end} ${start.zone}${took}${usual}${code}${cost}${detail?.tool !== undefined ? ` · ${detail.tool}` : ''}`}
+  const lineOf = (text: string, kind: 'mono' | 'json', i: number): RenderElement =>
+    kind === 'json' ? (
+      <Text key={`l${i}`} mono size="caption" wrap="wrap">
+        {jsonSpans(text).map(span => (span.tone === undefined ? span.text : <Text {...JSON_TONES[span.tone]}>{span.text}</Text>))}
+      </Text>
+    ) : (
+      <Text key={`l${i}`} mono size="caption" wrap="wrap">
+        {text === '' ? ' ' : text}
+      </Text>
+    )
+  const sectionHead = (key: string, name: string, meta: string): RenderElement => (
+    <Box key={key} flexDirection="row" gap={2} marginTop={1} flexShrink={0}>
+      <Box flexGrow={1} flexShrink={1} minWidth={0}>
+        <Text size="caption" weight="semibold" wrap="truncate-end">
+          {name}
         </Text>
       </Box>
-      <Box flexDirection="column" marginTop={1}>
-        {blocks.slice(0, 2000).map(l =>
-          l.kind === 'head' ? (
-            <Text size="caption" dimColor bold>
-              {l.text}
-            </Text>
-          ) : l.kind === 'md' ? (
-            // A markdown block in a box that does not shrink: in the floating card's clipped column it was squeezed
-            // to nothing, while a line of text keeps its height.
-            <Box flexShrink={0} flexDirection="column">
-              <Markdown text={l.text === '' ? ' ' : l.text} />
-            </Box>
-          ) : l.kind === 'json' ? (
-            <Text mono size="caption" wrap="wrap">
-              {jsonSpans(l.text).map(span =>
-                span.tone === undefined ? (
-                  span.text
-                ) : (
-                  <Text {...JSON_TONES[span.tone]}>{span.text}</Text>
-                ),
-              )}
-            </Text>
-          ) : (
-            <Text mono size="caption" wrap="wrap">
-              {l.text === '' ? ' ' : l.text}
-            </Text>
-          ),
-        )}
+      <Text size="caption" dimColor tabular wrap="truncate-end">
+        {meta}
+      </Text>
+    </Box>
+  )
+  const out: RenderElement[] = [
+    <Box key="detail-top" flexDirection="row" gap={1} alignItems="center" flexShrink={0}>
+      <Box flexGrow={1} flexShrink={1} minWidth={0}>
+        <Text size="caption" dimColor wrap="truncate-end">
+          {eyebrow}
+        </Text>
       </Box>
+      <Button key="detail-close" plain dimColor label={`✕ ${t.progress.close}`} onPress={onClose} />
+    </Box>,
+    <Box key="detail-title" flexShrink={0}>
+      <Text weight="semibold" size={e.surface === 'terminal' ? undefined : 'heading'} wrap="wrap">
+        {entry.label}
+      </Text>
+    </Box>,
+  ]
+  if (head !== undefined) {
+    out.push(
+      <Box key="detail-status" flexDirection="row" gap={2} alignItems="flex-end" marginTop={1} flexShrink={0}>
+        <Box flexGrow={1} flexShrink={1} minWidth={0}>
+          <Text weight="semibold" wrap="truncate-end" {...(head.isFailed ? { color: 'error' as const } : {})}>
+            {head.status}
+          </Text>
+        </Box>
+        <Text dimColor tabular wrap="truncate-end">
+          {head.verdict}
+        </Text>
+      </Box>,
+    )
+    const source = Svg !== undefined ? answerBar(head.bar, setup, `detail${entry.id.replace(/[^a-z0-9]/gi, '')}`) : ''
+    if (Svg !== undefined && source !== '') out.push(<Box key="detail-bar" flexShrink={0}><Svg source={source} alt={`${head.status}. ${head.verdict}. ${head.caption}`} /></Box>)
+    else if (head.bar.tone !== 'none' && head.bar.tone !== 'idle') out.push(<Text key="detail-bar" mono color={head.isFailed ? 'error' : 'ide'}>{barOf(head.bar.done, 30)}</Text>)
+    if (head.caption !== '') {
+      out.push(
+        <Text key="detail-caption" size="footnote" dimColor wrap="wrap">
+          {head.caption}
+        </Text>,
+      )
+    }
+  }
+  // The facts: label and value, the labels in a column of their own, as an inspector lists them.
+  out.push(
+    <Box key="detail-facts" flexDirection="column" marginTop={1} flexShrink={0}>
+      {facts.map(([label, value, isMono], i) => (
+        <Box key={`f${i}`} flexDirection="row" gap={1}>
+          <Box width={15} flexShrink={0} justifyContent="flex-end">
+            <Text size="caption" dimColor wrap="truncate-end">
+              {label}
+            </Text>
+          </Box>
+          <Box flexGrow={1} flexShrink={1} minWidth={0}>
+            <Text size="caption" mono={isMono} wrap="wrap">
+              {value}
+            </Text>
+          </Box>
+        </Box>
+      ))}
+    </Box>,
+  )
+  if (Svg !== undefined && shownBefore.length >= 2 && head !== undefined) {
+    const all = [...shownBefore, ms]
+    const lo = Math.min(entry.expectedMs ?? Number.POSITIVE_INFINITY, entry.usual?.lo ?? Number.POSITIVE_INFINITY)
+    const hi = Math.max(entry.expectedMs ?? 0, entry.usual?.hi ?? 0)
+    const range = d.range(took(Math.min(...shownBefore)), took(Math.max(...shownBefore)))
+    const thisLabel = entry.status === 'run' ? d.thisRunSoFar : d.thisRun
+    const tone = entry.status === 'run' ? 'run' : head.bar.tone === 'err' ? 'err' : head.bar.tone === 'wait' ? 'wait' : 'done'
+    out.push(sectionHead('detail-runs-head', d.recentRuns, range))
+    out.push(
+      <Box key="detail-runs" flexShrink={0}>
+        <Svg source={runsChart(shownBefore, ms, Number.isFinite(lo) ? lo : 0, hi, tone, { before: d.runsBefore(shownBefore.length), thisRun: thisLabel }, setup)} alt={`${d.recentRuns}: ${all.map(took).join(', ')}. ${thisLabel} ${took(ms)}. ${range}`} />
+      </Box>,
+    )
+  }
+  if (detail === undefined) {
+    out.push(
+      <Box key="detail-none" marginTop={1} flexShrink={0}>
+        <Text size="caption" dimColor wrap="wrap">
+          {t.progress.noDetail}
+        </Text>
+      </Box>,
+    )
+  }
+  // Each part: its heading, then its lines, a tool's in a well of their own, what the model wrote as a reply is drawn.
+  parts.forEach((part, p) => {
+    out.push(sectionHead(`detail-part-${p}`, part.name, partMeta(part.kind, part.text, t)))
+    if (part.kind === 'md') {
+      // A markdown block in a box that does not shrink: in the floating card's clipped column it was squeezed to
+      // nothing, while a line of text keeps its height.
+      out.push(
+        <Box key={`detail-body-${p}`} flexShrink={0} flexDirection="column">
+          <Markdown text={part.text} />
+        </Box>,
+      )
+      return
+    }
+    const kind = part.kind
+    out.push(
+      <Box key={`detail-body-${p}`} flexDirection="column" borderStyle="round" borderColor="subtle" paddingX={1} flexShrink={0}>
+        {part.text.split('\n').slice(0, 2000).map((line, i) => lineOf(line, kind, i))}
+      </Box>,
+    )
+  })
+  return (
+    <Box key="detail-card" flexDirection="column" borderStyle="round" borderColor="subtle" paddingX={1} paddingY={1}>
+      {out}
     </Box>
   )
 }
