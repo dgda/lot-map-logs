@@ -5,7 +5,6 @@ import type { On } from 'claude-code'
 import { prettyJson } from './details'
 import { jsonSpans, scrolledTo } from './pane'
 import { barOf, clockOf, exitCodeOf, outcomeOf, progressText, shellKey, stampOf, toolKey } from './progress'
-import { figureOf, footSilk } from './silk'
 import { stringsFor } from './text'
 
 const PANE = {
@@ -56,11 +55,18 @@ function engine(on: On): { at: (ms: number) => void; kept: Map<string, unknown> 
 }
 
 
-/** The pictures a mount drew: the map first, then the foot's Silk when there is one. */
+/** The pictures a mount drew: the map first, then the foot's bar when there is one. */
 async function svgs(ui: { findAll: (q: { type: string }) => Promise<{ props: Record<string, unknown> }[]> }): Promise<{ source: string; alt: string }[]> {
   return (await ui.findAll({ type: 'Svg' })).map(x => ({ source: String(x.props.source), alt: String(x.props.alt) }))
 }
-const foot = async (ui: Parameters<typeof svgs>[0]) => (await svgs(ui)).find(x => x.source.includes('font-size="34"'))
+/** The foot, drawn as the answer's head: its words, line by line, and its bar's picture; undefined with no foot. */
+const foot = async (ui: Parameters<typeof svgs>[0] & { find: (q: never) => Promise<{ text?: string } | undefined>; findAll: (q: never) => Promise<{ text?: string; props: Record<string, unknown> }[]> }) => {
+  const status = await ui.find({ key: 'foot-status' } as never)
+  if (status === undefined) return undefined
+  const what = await ui.find({ key: 'foot-what' } as never)
+  const bar = (await svgs(ui)).find(x => x.source.includes('viewBox="0 0 400 18"'))
+  return { status: status.text ?? '', what: what?.text ?? '', source: bar?.source ?? '' }
+}
 
 test('every call is kept under a key of its kind: a command\'s program, a tool\'s name, a subagent\'s type', () => {
   expect(toolKey('Bash', { command: 'npm run build' })).toBe('npm run build')
@@ -122,31 +128,31 @@ test('a command run before fills its row, the Shell station\'s ring and the Silk
   expect(await term.find({ type: 'Text', text: /^█+$/ })).toBeDefined()
   expect(await term.find({ type: 'Text', text: /^░+$/ })).toBeDefined()
   await term.unmount()
-  // Off the terminal the row ends in a gold ribbon half full, and the foot is Silk: 50 % under the command's name.
+  // Off the terminal the row ends in a gold ribbon half full, and the foot is the answer's head: the time left, the
+  // time run, and the answer's bar half full under it.
   let ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /^0:05\/0:10$/ })).toBeDefined()
   expect(await ui.find({ type: 'Text', text: /^░+$/ })).toBeUndefined()
   const pictures = await svgs(ui)
   expect(pictures.some(x => x.alt === '0:05 of 0:10' && x.source.includes('width="28"'))).toBe(true)
   const silk = await foot(ui)
-  expect(silk?.source).toContain('>50<')
-  expect(silk?.source).toContain('0:05  of  0:10')
-  expect(silk?.source).toContain('Build again')
+  expect(silk?.status).toMatch(/^About 5 s left.*0:05$/)
+  expect(silk?.what).toMatch(/^Shell: Build again/)
+  expect(silk?.source).toContain('width="200"')
   // The ring sits half filled, moving to just short of full over the five seconds left of its usual time.
   expect(pictures[0]?.source).toContain('stroke-dashoffset="0.5000"')
   expect(pictures[0]?.source).toContain('values="0.5000;0.0300"')
   await ui.unmount()
 
-  // Past its usual time the figure passes 100 in red, and a tick on the ribbon marks the usual time.
+  // Past its usual time the foot says by how much, a line marks where the usual time ran out, and the time past it is
+  // striped in amber, a sheen still moving over it.
   clock.at(2_015_000)
   ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   const late = await foot(ui)
-  expect(late?.source).toContain('>150<')
-  expect(late?.source).toContain('0:05 past usual')
-  expect(late?.source).toContain('usual 0:10')
+  expect(late?.status).toMatch(/^5 s past usual/)
   expect(late?.source).toContain('#e8923f')
-  expect(late?.source).toContain('font-weight="700"')
-  expect(late?.source).not.toContain('italic')
+  expect(late?.source).toContain('patternTransform="rotate(45)"')
+  expect(late?.source).toContain('animation:')
   expect((await ui.find({ type: 'Text', text: /^0:15\/0:10$/ }))?.props.color).toBe('warning')
   await ui.unmount()
 })
@@ -167,7 +173,8 @@ test('a command not run before says it is running and for how long, glides at th
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect(await ui.find({ type: 'Text', text: /running 0:12/ })).toBeDefined()
   const silk = await foot(ui)
-  expect(silk?.source).toContain('0:12  ·  first run')
+  expect(silk?.status).toMatch(/^Running now.*0:12$/)
+  expect(silk?.what).toMatch(/First run/)
   expect(silk?.source).toContain('animation:')
   expect(silk?.source).toContain('@media (prefers-reduced-motion: reduce)')
   expect((await svgs(ui))[0]?.source).not.toContain('values="0.')
@@ -184,7 +191,7 @@ test('a command that ends says so at the foot for a few seconds: done, or done b
   let start = 1_000_000
   await $.tool.call({ tool: 'Bash', command: 'pnpm test', description: 'Test' } as never)
   let ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect((await foot(ui))?.source).toContain('done in 0:10')
+  expect((await foot(ui))?.status).toMatch(/^Done in 10[.,]0 s/)
   await ui.unmount()
   // The second run takes 15 s against the usual 10: the row says by how much in red, the foot that it took longer.
   start = 2_000_000
@@ -194,11 +201,10 @@ test('a command that ends says so at the foot for a few seconds: done, or done b
   ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await ui.find({ type: 'Text', text: /^ \+5([.,]0)? s$/ }))?.props.color).toBe('success')
   const silk = await foot(ui)
-  // Done, what it took past its usual is the done green a shade deeper; amber is for a run still going past it.
-  expect(silk?.source).toContain('#4e9a66')
-  expect(silk?.source.split('</style>')[1]).not.toContain('#e8923f')
-  expect(silk?.source).toContain('done in 0:15')
-  expect(silk?.source).toContain('0:05 longer than usual')
+  // Done, what it took past its usual is striped in a muted amber; the bright amber is for a run still going past it.
+  expect(silk?.source).toContain('#b8773a')
+  expect(silk?.source.split('</style>').slice(1).join('')).not.toContain('#e8923f')
+  expect(silk?.status).toMatch(/^Done in 15[.,]0 s.*5[.,]0 s over usual$/)
   await ui.unmount()
   // Six seconds on, the foot has said it and is gone.
   clock.at(start + took + 6_000)
@@ -219,9 +225,9 @@ test('a failed command keeps its exit code and stays at the foot until the next 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   expect((await ui.find({ type: 'Text', text: /^ ✕ 2$/ }))?.props.color).toBe('error')
   const silk = await foot(ui)
-  expect(silk?.source).toContain('✕')
-  expect(silk?.source).toContain('failed at 0:04')
-  expect(silk?.source).toContain('exit 2')
+  expect(silk?.status).toMatch(/^Failed after 4[.,]0 s.*exit 2$/)
+  expect((await ui.find({ type: 'Text', text: /^Failed after/ }))?.props.color).toBe('error')
+  expect(silk?.source).toContain('#e8654f')
   await ui.unmount()
 })
 
@@ -239,32 +245,6 @@ test('on the desktop a row lights under the pointer, and no card or line is adde
   const term = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect(JSON.stringify(await term.drawn())).not.toContain('#80808024')
   await term.unmount()
-})
-
-test('past 999 % the foot\'s figure says how many times the usual, in four characters at most', () => {
-  expect(figureOf(1.5)).toEqual({ figure: '150', unit: '%' })
-  expect(figureOf(9.99)).toEqual({ figure: '999', unit: '%' })
-  expect(figureOf(12.4)).toEqual({ figure: '×12.4', unit: '' })
-  expect(figureOf(123.4)).toEqual({ figure: '×123', unit: '' })
-  expect(figureOf(1234)).toEqual({ figure: '×1.2k', unit: '' })
-  expect(figureOf(56_789)).toEqual({ figure: '×57k', unit: '' })
-  expect(figureOf(5_000_000)).toEqual({ figure: '×999k', unit: '' })
-})
-
-test('a run thousands of times its usual keeps the foot in order: a smaller figure, and a name cut before the words at its right', () => {
-  const entry = { id: 'a', station: 'shell', label: 'a very long command name that would run into the words at the right', from: 'core', startedAt: 0, status: 'run', key: 'k', expectedMs: 100 } as const
-  for (const elapsedMs of [150_000, 2_000_000, 9_000_000]) {
-    const svg = footSilk(entry, { kind: 'run', elapsedMs, expectedMs: 100 }, 0, { theme: 'dark', colors: {}, motion: 'full' }, stringsFor('en'))
-    const size = Number(/font-size="(\d+)" font-weight="500"/.exec(svg)?.[1])
-    const figure = />([^<]+)<\/text>/.exec(svg.split('font-weight="500"')[1] ?? '')?.[1] ?? ''
-    // The figure and its unit end before the name begins, at 116.
-    expect(6 + figure.length * size * 0.603 + 14).toBeLessThan(116)
-    const name = />([^<]*)<\/text>/.exec(svg.split('font-weight="700"')[1] ?? '')?.[1] ?? ''
-    const right = />([^<]*)<\/text>/.exec(svg.split('text-anchor="end"')[1] ?? '')?.[1] ?? ''
-    // The name, from 116, ends before the right-hand words begin.
-    expect(116 + name.length * 8.45).toBeLessThan(640 - right.length * 7.25)
-    expect(name.endsWith('…')).toBe(true)
-  }
 })
 
 test('a tool, a subagent and a whole answer keep their durations as a command does', async ($, on) => {

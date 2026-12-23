@@ -8,7 +8,7 @@ import { LIST_ROWS, MAP_ASPECT, STATIONS, describeNow, drawMap, foldRows, format
 import type { Row, Setup } from './map'
 import { barOf, clockOf, outcomeOf, progressOf, progressText, runsOf, stampOf } from './progress'
 import { detailOf } from './details'
-import { footLead, footSilk, progressFor, ribbonAlt, rowRibbon } from './silk'
+import { footLead, progressFor, ribbonAlt, rowRibbon } from './silk'
 import type { Progress } from './silk'
 import { drawTerminalMap } from './terminal'
 import { ANSWER_PANE, ANSWER_ROWS, answerBar, detailHead, drawAnswerHead, drawPastPane, runsChart } from './answer-view'
@@ -314,16 +314,13 @@ export async function drawPane($: EngineInterface, e: PaneInput, setup: Setup, a
   const running = state.entries.filter(x => x.station === 'shell').map(x => ({ entry: x, p: progressOf(x, now) })).filter(x => x.p !== undefined)
   const lead = running[running.length - 1]
   const footer: RenderElement[] = []
-  // Off the terminal the foot is Silk: a large figure and a wide ribbon for the call running now, and for a few
-  // seconds after a shell command ends, how it went; a failure stays until the next shell command starts.
+  // Off the terminal the foot is drawn as the answer progress's head is: for the call running now, and for a few
+  // seconds after a shell command ends how it went (a failure stays until the next shell command starts), the time
+  // left or how it ended in large type, its time at the right, the answer's bar against its usual time, and under it
+  // the call and its usual time.
   const silkLead = e.surface === 'terminal' ? undefined : footLead(state.entries, now, x => turnMs.get(x.id) ?? (x.endedAt === undefined ? 0 : x.endedAt - x.startedAt))
   if (silkLead !== undefined && e.surface !== 'terminal') {
-    const { Svg } = $.ui.resolve(e)
-    footer.push(
-      <Box key="progress-foot" flexDirection="column" flexShrink={0} marginTop={1}>
-        <Svg source={footSilk(silkLead.entry, silkLead.progress, silkLead.more, setup, t)} alt={`${t.stations[silkLead.entry.station]}: ${silkLead.entry.label}. ${ribbonAlt(silkLead.progress, t)}`} />
-      </Box>,
-    )
+    footer.push(drawFoot($, e, setup, silkLead.entry, silkLead.more, now))
   } else if (e.surface === 'terminal' && lead !== undefined && lead.p !== undefined) {
     const { entry, p } = lead
     const known = p.fraction !== undefined && p.expectedMs !== undefined
@@ -532,6 +529,41 @@ export function jsonSpans(line: string): { text: string; tone?: JsonTone }[] {
   }
   if (at < line.length) spans.push({ text: line.slice(at) })
   return spans
+}
+
+/** The map pane's foot off the terminal: the call running now, or how the last shell command ended, as the answer's head. */
+function drawFoot($: EngineInterface, e: PaneInput, setup: Setup, entry: Entry, more: number, now: number): RenderElement {
+  const { t } = setup
+  const { Box, Text } = $.ui.resolve(e)
+  const { Svg } = e.surface === 'terminal' ? { Svg: undefined } : $.ui.resolve(e)
+  const head = detailHead(entry, now, t, ((live.run ?? live.last)?.folder ?? '').slice(0, 40), ms => formatMs(ms, t))
+  const what = `${t.stations[entry.station]}: ${entry.label}${more > 0 ? t.andMore(more) : ''}`
+  const source = answerBar(head.bar, setup, 'foot')
+  return (
+    <Box key="progress-foot" flexDirection="column" flexShrink={0} marginTop={1}>
+      <Box key="foot-status" flexDirection="row" gap={2} alignItems="flex-end">
+        <Box flexGrow={1} flexShrink={1} minWidth={0}>
+          <Text size="heading" weight="semibold" wrap="truncate-end" {...(head.isFailed ? { color: 'error' as const } : {})}>
+            {head.status}
+          </Text>
+        </Box>
+        <Text dimColor tabular wrap="truncate-end">
+          {head.verdict}
+        </Text>
+      </Box>
+      {Svg !== undefined && source !== '' ? [<Box key="foot-bar" marginTop={1}><Svg source={source} alt={`${what}. ${head.status}. ${head.verdict}. ${head.caption}`} /></Box>] : []}
+      <Box key="foot-what" flexDirection="row" gap={2}>
+        <Box flexGrow={1} flexShrink={1} minWidth={0}>
+          <Text size="footnote" dimColor wrap="truncate-end">
+            {what}
+          </Text>
+        </Box>
+        <Text size="footnote" dimColor wrap="truncate-end">
+          {head.caption}
+        </Text>
+      </Box>
+    </Box>
+  )
 }
 
 /** A part's kind as its heading says it, and how many lines it has. */

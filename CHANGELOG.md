@@ -2,6 +2,10 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.17.0-logs.9 (2026-12-23)
+
+- The map pane's foot is drawn as the answer progress's head, in place of its large monospace figure and ribbon: the time left or how the call ended in large type, its time at the right, the answer's bar against its usual time with its usual range bracketed under it, and under that the call and its usual time. A failure is said in red and stays until the next shell command starts, as before. In a terminal the foot is unchanged.
+
 ## 0.17.0-logs.8 (2026-12-23)
 
 - A row's card is drawn like the answer progress: what the row is, its name in the system's type rather than monospace, how it went in words (`Done in 1.9 s` · `exit 0 · within the usual time ✓`, `Failed after 4.1 s` in red, `Any moment now · up to 30 s`), and the answer's bar against its usual time, with its usual range bracketed under it. Its facts are a list of label and value in place of one line of small print: started, ended, exit code, cost marked as an estimate, context, a shell call's command line. New: its last runs as bars, this one last, over a faint band of its usual range, with the fastest and slowest; and a heading on each part saying what it is and how long, a tool's input and output framed.

@@ -26,7 +26,7 @@ A row with a usual time ends in a slim ribbon, and the station lights a ring tha
 
 ### A footer
 
-At the foot of the map pane, for what runs now: the call's name, a large figure and a wide ribbon. Past 999 % the figure says how many times its usual time a run has taken (`×12.4`, `×123`, `×1.2k`). When a shell command ends, the footer says how it went for five seconds (`done in 6:12`, `done in 7:12 · 0:42 longer than usual`); a failure (`failed at 2:44 · exit 1`) stays until the next shell command starts.
+At the foot of the map pane, for what runs now, the answer progress's head: the time left in large type (`About 5 s left`, `Any moment now · up to 30 s`, `5 s past usual`), the time it has run at the right, the answer's bar against its usual time with its usual range bracketed under it, and under that the call (`Shell: Build it`) and its usual time. A first run glides; past its usual time the bar is striped past where it ran out, a sheen still moving over it. When a shell command ends, the foot says how it went for five seconds (`Done in 6.2 s` · `within the usual time ✓`, `Done in 15.0 s` · `5.0 s over usual`); a failure (`Failed after 4.0 s` · `exit 1`, in red) stays until the next shell command starts. In a terminal the foot keeps its bar of full and empty glyphs.
 
 ### The whole session, in a log that scrolls
 
