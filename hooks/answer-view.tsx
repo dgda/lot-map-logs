@@ -33,7 +33,6 @@ const WAITS = new Set(['tool:Monitor', 'tool:BashOutput', 'tool:TaskOutput', 'to
 const TERMINAL_TASK = 'terminal:'
 
 type PaneInput = { [P in RenderSurface]: RenderInputOf<'Pane', P> }[RenderSurface]
-type BandInput = { [P in RenderSurface]: RenderInputOf<'AbovePrompt', P> }[RenderSurface]
 
 /** A span of time as an estimate says it: `40 s`, `3 min`, `1 h 05 min`. Rounded, since it is an estimate. */
 export function spanOf(ms: number): string {
@@ -567,9 +566,6 @@ export function answerBar(bar: AnswerLines['bar'], setup: Pick<Setup, 'theme' | 
 
 /** The pane's head, above the rows. */
 export async function drawAnswerHead($: EngineInterface, e: PaneInput, setup: Setup, entries: readonly Entry[], now: number, column: number): Promise<RenderElement[]> {
-  // The pane is on screen: what the line above the prompt goes by, so the same progress is not shown twice.
-  live.paneSeenAt = now
-  live.isPaneClosed = false
   const { t } = setup
   const { Box, Text } = $.ui.resolve(e)
   const run = live.run
@@ -1007,69 +1003,6 @@ export function afterReplyOf(entries: readonly Entry[], now: number): Pick<Money
   if (live.run !== undefined || last === undefined) return {}
   const tasks = pendingWorkOf(entries, last.tasks, now)
   return { pending: tasks.length, pendingWork: { tasks, sinceMs: now - last.startedAt, startedAt: last.startedAt }, stillRunning: stillRunningOf(entries, last.tasks, now) }
-}
-
-// ---- above the prompt ----------------------------------------------------------------------------
-
-/** How recently the pane must have been drawn to count as on screen: it draws each second while an answer runs. */
-export const PANE_IN_SIGHT_MS = 2_500
-
-/** Whether the answer progress pane is on screen now: drawn a moment ago, and not closed since. */
-export function isPaneInSight(now: number): boolean {
-  return live.isPaneClosed !== true && live.paneSeenAt !== undefined && now - live.paneSeenAt <= PANE_IN_SIGHT_MS
-}
-
-/**
- * One line above the prompt while an answer runs, as a Live Activity is: what it is, the time left and when it
- * should be done, a small bar, and what it has cost. Nothing at rest, and nothing while a survey takes the place.
- */
-export async function drawAnswerBand($: EngineInterface, e: BandInput, setup: Setup, entries: readonly Entry[], now: number): Promise<RenderElement | undefined> {
-  const run = live.run
-  if ((e.props as { hasSurvey?: boolean }).hasSurvey === true) return undefined
-  // As a Live Activity is, the line is for when the app's own view is not in sight: with the answer progress pane on
-  // screen, which draws itself each second while an answer runs, the same progress is not shown twice.
-  if (isPaneInSight(now)) return undefined
-  const { t } = setup
-  const { Box, Text } = $.ui.resolve(e)
-  // Replied, and still waiting on its tasks: the line stays, as a Live Activity does until the work is over.
-  if (run === undefined) {
-    const after = afterReplyOf(entries, now)
-    if (live.ended === undefined || (after.pending ?? 0) === 0) return undefined
-    const lines = answerLines(undefined, live.ended, undefined, live.learned, t, after)
-    const source = e.surface === 'terminal' ? '' : answerBar(lines.bar, setup, 'band')
-    const { Svg } = e.surface === 'terminal' ? { Svg: undefined } : $.ui.resolve(e)
-    return (
-      <Box key="answer-band" flexDirection="row" gap={1} alignItems="center">
-        <Box flexShrink={1} minWidth={0}>
-          <Text dimColor wrap="truncate-end">
-            {[lines.status, lines.basis].filter(Boolean).join(' · ')}
-          </Text>
-        </Box>
-        {Svg !== undefined && source !== '' ? [<Box key="answer-band-bar" width={96} flexShrink={0}><Svg source={source} alt={lines.status} width={96} height={6} /></Box>] : []}
-      </Box>
-    )
-  }
-  const raw = estimateOf(run, now, live.learned, runningOf(entries, now, run.tasks))
-  const est = smoothed(run, raw, now)
-  const usd = await usdNow($)
-  const lines = answerLines(run, undefined, est, live.learned, t, { ...(usd !== undefined ? { usd: usd.usd, isUnknownPrice: usd.isUnknownPrice } : {}) })
-  const what = run.kindsFrom === 'pending' ? '' : run.pipeline !== undefined ? pipelineText(run.pipeline) : kindsText(run.kinds, t)
-  const soFar = usd !== undefined && run.usdAtStart !== undefined ? usdText(Math.max(0, usd.usd - run.usdAtStart)) : ''
-  const around = /· (.*)$/.exec(lines.elapsed)?.[1] ?? lines.elapsed
-  const text = [what !== '' ? capitalized(what) : '', lines.status, around, soFar].filter(Boolean).join(' · ')
-  const isTerminal = e.surface === 'terminal'
-  const source = isTerminal ? '' : answerBar(lines.bar, setup, 'band')
-  const { Svg } = isTerminal ? { Svg: undefined } : $.ui.resolve(e)
-  return (
-    <Box key="answer-band" flexDirection="row" gap={1} alignItems="center">
-      <Box flexShrink={1} minWidth={0}>
-        <Text dimColor wrap="truncate-end">
-          {text}
-        </Text>
-      </Box>
-      {Svg !== undefined && source !== '' ? [<Box key="answer-band-bar" width={96} flexShrink={0}><Svg source={source} alt={lines.status} width={96} height={6} /></Box>] : isTerminal && lines.bar.tone !== 'none' ? [<Text key="answer-band-bar" mono dimColor>{barOf(lines.bar.done, 10)}</Text>] : []}
-    </Box>
-  )
 }
 
 /**

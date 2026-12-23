@@ -5,7 +5,7 @@ import type { On } from 'claude-code'
 import type { Entry } from '../types'
 import { live, newRun, projectOf } from './answer'
 import type { AnswerRecord } from './answer'
-import { PANE_IN_SIGHT_MS, agentCardsOf, answerBar, answerLines, detailHead, pastBar, runsChart, taskLines, pastLines, pastOf, pastSummary, clockTimeOf, isPaneInSight, pendingWorkOf, splitBar, splitOf, stillRunningOf, todayChart, todayOf, waitLimitOf } from './answer-view'
+import { agentCardsOf, answerBar, answerLines, detailHead, pastBar, runsChart, taskLines, pastLines, pastOf, pastSummary, clockTimeOf, pendingWorkOf, splitBar, splitOf, stillRunningOf, todayChart, todayOf, waitLimitOf } from './answer-view'
 import { learn } from './answer'
 import { commandOf } from './pane'
 import { setupFrom } from './setup'
@@ -18,7 +18,6 @@ const t = stringsFor('en')
 const SOLO = projectOf('/work/solo')
 
 const PANE = { plugin: 'lot-map-logs', component: 'Pane', requestId: 'lot-map-progress', props: { title: 'Answer Progress', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} } } as const
-const BAND = { plugin: 'lot-map-logs', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: true, maxRows: 6, bodyColumns: 80, scroll: { offset: 0, bodyRows: 6 } } } as const
 
 function engine(on: On) {
   let now = 1_000_000
@@ -56,39 +55,7 @@ test('a running estimate says when the answer should be done, on the machine\'s 
   expect(answerLines(run, undefined, { state: 'atLeast', activeMs: 60_000, elapsedMs: 60_000, loMs: 120_000, hiMs: 120_000 }, learn([]), t).elapsed).toBe('1:00 elapsed')
 })
 
-// ---- 2. a line above the prompt ------------------------------------------------------------------
-
-test('while an answer runs a line above the prompt says what it is, the time left and when it should be done; at rest, nothing', async ($, on) => {
-  const e = engine(on)
-  await $.session.start({ cwd: '/work/solo', surface: 'desktop', isInteractive: true })
-  let band = await $.ui.mount({ ...BAND, surface: 'desktop' } as never)
-  expect((await band.findAll({ type: 'Text' })).some(x => /Learning|About|Reading/.test(x.text ?? ''))).toBe(false)
-  await band.unmount()
-  await $.turn.start({ text: 'fix the export', turnId: 't1' } as never)
-  await settle()
-  e.at(1_005_000)
-  band = await $.ui.mount({ ...BAND, surface: 'desktop' } as never)
-  const text = (await band.findAll({ type: 'Text' })).map(x => x.text ?? '').join(' | ')
-  expect(text).toMatch(/^Small fix · Learning how long answers take/)
-  await band.unmount()
-  // Yields to a survey.
-  band = await $.ui.mount({ ...BAND, props: { ...BAND.props, hasSurvey: true }, surface: 'desktop' } as never)
-  expect((await band.findAll({ type: 'Text' })).some(x => /Small fix/.test(x.text ?? ''))).toBe(false)
-  await band.unmount()
-})
-
-test('with answerBand off there is no line above the prompt', { options: { answerBand: false } }, async ($, on) => {
-  const e = engine(on)
-  await $.session.start({ cwd: '/work/solo', surface: 'desktop', isInteractive: true })
-  await $.turn.start({ text: 'fix the export', turnId: 't1' } as never)
-  await settle()
-  e.at(1_005_000)
-  const band = await $.ui.mount({ ...BAND, surface: 'desktop' } as never)
-  expect((await band.findAll({ type: 'Text' })).some(x => /Small fix/.test(x.text ?? ''))).toBe(false)
-  await band.unmount()
-})
-
-// ---- 4. a long answer is ready -------------------------------------------------------------------
+// ---- 4. notifications -----------------------------------------------------------------------------
 
 test('a long answer that is ready is told through the person\'s own notifications, only once they have left; a quick one is not', async ($, on) => {
   const e = engine(on)
@@ -293,56 +260,13 @@ test('Claude replied while its tests run: no "Answer ready" yet; it is told when
   e.at(1_080_000)
   await $.turn.complete({ answer: 'started', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
   expect(e.told.length).toBe(0)
-  // The band stays while it waits, as a Live Activity does.
-  let band = await $.ui.mount({ ...BAND, surface: 'desktop' } as never)
-  expect((await band.findAll({ type: 'Text' })).some(x => /^Replied in 1:20 · Waiting for “Run the tests”/.test(x.text ?? ''))).toBe(true)
-  await band.unmount()
   e.at(1_900_000)
   await $.turn.start({ text: '<task-notification>\n<task-id>bg1</task-id>\n<status>completed</status>\n</task-notification>', turnId: 't2' } as never)
   e.at(1_920_000)
   await $.turn.complete({ answer: 'all pass', durationMs: 1, isAborted: false, turnId: 't2', reason: 'answer' } as never)
   expect(e.told.length).toBe(1)
   expect(e.told[0]?.text).toMatch(/^Done in 15:20/)
-  band = await $.ui.mount({ ...BAND, surface: 'desktop' } as never)
-  expect((await band.findAll({ type: 'Text' })).some(x => /Replied/.test(x.text ?? ''))).toBe(false)
-  await band.unmount()
 })
-
-test('the line above the prompt steps aside while the answer progress pane is on screen, and comes back once it is closed or out of sight', async ($, on) => {
-  const e = engine(on)
-  await $.session.start({ cwd: '/work/solo', surface: 'desktop', isInteractive: true })
-  await $.turn.start({ text: 'fix the export', turnId: 't1' } as never)
-  await settle()
-  e.at(1_005_000)
-  const shows = async (): Promise<boolean> => {
-    const band = await $.ui.mount({ ...BAND, surface: 'desktop' } as never)
-    const is = (await band.findAll({ type: 'Text' })).some(x => /^Small fix · /.test(x.text ?? ''))
-    await band.unmount()
-    return is
-  }
-  expect(await shows()).toBe(true)
-  // The pane draws: the same progress is on screen, so the line is not.
-  const pane = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await shows()).toBe(false)
-  // A pane not drawn for a few seconds is out of sight: a hidden tab, a collapsed layout.
-  await pane.unmount()
-  e.at(1_009_000)
-  expect(await shows()).toBe(true)
-})
-
-test('the pane counts as on screen only while drawn a moment ago and not closed since', () => {
-  live.paneSeenAt = 1_000_000
-  live.isPaneClosed = false
-  expect(isPaneInSight(1_002_000)).toBe(true)
-  expect(isPaneInSight(1_000_000 + PANE_IN_SIGHT_MS + 1)).toBe(false)
-  live.isPaneClosed = true
-  expect(isPaneInSight(1_001_000)).toBe(false)
-  live.paneSeenAt = undefined
-  live.isPaneClosed = undefined
-  expect(isPaneInSight(1_001_000)).toBe(false)
-})
-
-// ---- the fill keeps moving as the estimate changes ------------------------------------------------
 
 test('an estimate that grows from 40 s to 3 min slows the fill and never stops or reverses it', () => {
   const run = newRun(0, '/work/solo')

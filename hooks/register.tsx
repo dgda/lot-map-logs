@@ -17,7 +17,7 @@ import { activeNow, activeOf, endedOf, estimateOf, historyFor, isBehind, learnAl
 import { statsOf } from './backtest'
 import { SYNC_FILE, exportOf, importOf, mergeHistory, readSync, writeSync } from './sync'
 import type { Run, TodoStatus } from './answer'
-import { ANSWER_PANE, ENDED_SHOWN_MS, PAST_PANE, capitalized, drawAnswerBand, pendingOf, runningOf, splitOf } from './answer-view'
+import { ANSWER_PANE, ENDED_SHOWN_MS, PAST_PANE, capitalized, pendingOf, runningOf, splitOf } from './answer-view'
 import { LIMIT_SPARED, commandOf, kindsByWords, readByHaiku, todoMinutesByHaiku } from './kinds'
 import { limitsNow, spendMeter, usdNow, usdText } from './spend'
 
@@ -266,8 +266,6 @@ export const register: Register = (on, options) => {
     if (setup.answerPane) await quietly(() => $.command.register({ name: 'lot-map-import', description: t.answer.importCommand }))
     // The answers before, from the store: what the estimates learn from, a restart included.
     live.cwd = e.cwd
-    live.paneSeenAt = undefined
-    live.isPaneClosed = undefined
     // Command times are kept per project as well: one project's test suite is not another's.
     setProject(projectOf(e.cwd))
     if (setup.answerPane) {
@@ -723,25 +721,10 @@ export const register: Register = (on, options) => {
   // The card of a row pressed under the map, in a pane of its own that Escape closes; closed, the card is forgotten.
   on('ui.render', { component: 'Pane', requestId: DETAIL_PANE }, ($, e) => drawPane($, e, setup, above, 'detail'))
   on('ui.close', { id: DETAIL_PANE }, ($, e, next) => (forgetDetailPane($), next(e)))
-  // The answer progress pane closed: the line above the prompt takes over at once.
-  if (setup.answerPane) {
-    on('ui.close', { id: ANSWER_PANE }, ($, e, next) => {
-      live.isPaneClosed = true
-      $.ui.invalidate('ui.render')
-      return next(e)
-    })
-  }
   if (setup.answerPane) {
     on('ui.render', { component: 'Pane', requestId: ANSWER_PANE }, ($, e) => drawPane($, e, setup, above, 'answer'))
     // Every past estimate, in a pane of their own opened from the answer pane, as the Work Log is.
     on('ui.render', { component: 'Pane', requestId: PAST_PANE }, ($, e) => drawPane($, e, setup, above, 'past'))
-    // With `answerBand`, a line above the prompt while an answer runs; none at rest, so the prompt stays as it was.
-    if (setup.answerBand) {
-      on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-        const drawn = await quietly(async () => drawAnswerBand($, e, setup, (await readBoard($)).entries, await $.clock.now()))
-        return drawn ?? next(e)
-      })
-    }
     on('command.run', { command: 'lot-map-progress' }, async $ => {
       const opened = await $.ui.open({ ...answerPane, focus: true })
       return { text: opened.isPlaced ? t.answer.title : t.cannotOpen(String(opened.reason)) }

@@ -888,9 +888,6 @@ export const live: {
   cwd: string
   last?: Run
   reopened?: AnswerRecord
-  /** When the answer progress pane was last drawn, and whether it was closed since: the line above the prompt steps aside while it is on screen. */
-  paneSeenAt?: number
-  isPaneClosed?: boolean
 } = { history: [], learned: NOTHING_LEARNED, cwd: '' }
 
 /**

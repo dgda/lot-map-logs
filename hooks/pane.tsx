@@ -551,7 +551,7 @@ function drawFoot($: EngineInterface, e: PaneInput, setup: Setup, entry: Entry, 
           {head.verdict}
         </Text>
       </Box>
-      {Svg !== undefined && source !== '' ? [<Box key="foot-bar" marginTop={1}><Svg source={source} alt={`${what}. ${head.status}. ${head.verdict}. ${head.caption}`} /></Box>] : []}
+      {Svg !== undefined && source !== '' ? [<Box key="foot-bar" flexDirection="column" marginTop={1}><Svg source={source} alt={`${what}. ${head.status}. ${head.verdict}. ${head.caption}`} /></Box>] : []}
       <Box key="foot-what" flexDirection="row" gap={2}>
         <Box flexGrow={1} flexShrink={1} minWidth={0}>
           <Text size="footnote" dimColor wrap="truncate-end">
@@ -684,7 +684,7 @@ async function drawDetail($: EngineInterface, e: PaneInput, entry: Entry, setup:
       </Box>,
     )
     const source = Svg !== undefined ? answerBar(head.bar, setup, `detail${entry.id.replace(/[^a-z0-9]/gi, '')}`) : ''
-    if (Svg !== undefined && source !== '') out.push(<Box key="detail-bar" flexShrink={0}><Svg source={source} alt={`${head.status}. ${head.verdict}. ${head.caption}`} /></Box>)
+    if (Svg !== undefined && source !== '') out.push(<Box key="detail-bar" flexDirection="column" flexShrink={0}><Svg source={source} alt={`${head.status}. ${head.verdict}. ${head.caption}`} /></Box>)
     else if (head.bar.tone !== 'none' && head.bar.tone !== 'idle') out.push(<Text key="detail-bar" mono color={head.isFailed ? 'error' : 'ide'}>{barOf(head.bar.done, 30)}</Text>)
     if (head.caption !== '') {
       out.push(
@@ -722,7 +722,7 @@ async function drawDetail($: EngineInterface, e: PaneInput, entry: Entry, setup:
     const tone = entry.status === 'run' ? 'run' : head.bar.tone === 'err' ? 'err' : head.bar.tone === 'wait' ? 'wait' : 'done'
     out.push(sectionHead('detail-runs-head', d.recentRuns, range))
     out.push(
-      <Box key="detail-runs" flexShrink={0}>
+      <Box key="detail-runs" flexDirection="column" flexShrink={0}>
         <Svg source={runsChart(shownBefore, ms, Number.isFinite(lo) ? lo : 0, hi, tone, { before: d.runsBefore(shownBefore.length), thisRun: thisLabel }, setup)} alt={`${d.recentRuns}: ${all.map(took).join(', ')}. ${thisLabel} ${took(ms)}. ${range}`} />
       </Box>,
     )

@@ -2,6 +2,11 @@
 
 What changed in each version of lot-map, newest first. To get a new version, see [Updating](README.md#updating).
 
+## 0.17.0-logs.10 (2026-12-23)
+
+- Removed the line above the prompt, its small bar and the `answerBand` option. The answer's progress is in the answer progress pane and at the map pane's foot; nothing is drawn above the prompt. A setting of `answerBand` left in your settings is ignored.
+- Fixed: the bar on a row's card, its last runs and the bar at the map pane's foot drew at a fixed width, short of the pane's; they span it now, as the answer progress's bar does.
+
 ## 0.17.0-logs.9 (2026-12-23)
 
 - The map pane's foot is drawn as the answer progress's head, in place of its large monospace figure and ribbon: the time left or how the call ended in large type, its time at the right, the answer's bar against its usual time with its usual range bracketed under it, and under that the call and its usual time. A failure is said in red and stays until the next shell command starts, as before. In a terminal the foot is unchanged.
